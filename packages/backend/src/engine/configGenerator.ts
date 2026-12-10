@@ -16,8 +16,8 @@ export function generateConfigs(): GeneratedConfigs {
   const profileFlags = enabledProfiles.map((p) => `--profile ${p}`).join(' ');
   const dockerComposeCmd =
     enabledProfiles.length > 0
-      ? `docker compose -f deploy/docker-compose.yml ${profileFlags} up -d`
-      : `docker compose -f deploy/docker-compose.yml up -d`;
+      ? `docker compose -f infra/docker-compose.yml ${profileFlags} up -d`
+      : `docker compose -f infra/docker-compose.yml up -d`;
 
   const enabledIntegrations = store.integrations.filter((i) => i.enabled).map((i) => i.id);
 

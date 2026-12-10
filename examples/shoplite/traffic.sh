@@ -14,15 +14,20 @@ Generate configurable HTTP traffic against ShopLite.
 
 Options:
   --url URL           Target base URL (default: ${BASE_URL})
-  --mode MODE         Traffic mode: mixed|browse|checkout|errors|slow|spike (default: ${MODE})
+  --mode MODE         Traffic mode: mixed|browse|checkout|errors|slow|spike|logs (default: ${MODE})
   --duration SECONDS  Duration in seconds (default: ${DURATION})
   --rps N             Target requests per second (default: ${RPS})
   -h, --help          Show this help message
 
 Examples:
   $(basename "$0") MODE=mixed DURATION=60 RPS=10
+  $(basename "$0") MODE=logs DURATION=60
   $(basename "$0") --mode checkout --duration 30 --rps 15 --url http://172.18.0.2:30480
   BASE_URL=http://172.18.0.2:30480 MODE=spike DURATION=20 RPS=20 $(basename "$0")
+
+Note:
+  MODE=logs posts bursts to /api/admin/generate-logs every 2.5s (respecting the
+  2000ms endpoint rate limit) so varied structured logs flow into PulseGrid.
 EOF
 }
 
@@ -91,9 +96,9 @@ done
 BASE_URL="${BASE_URL%/}"
 
 case "${MODE}" in
-  mixed|browse|checkout|errors|slow|spike) ;;
+  mixed|browse|checkout|errors|slow|spike|logs) ;;
   *)
-    echo "Invalid MODE '${MODE}'. Must be one of: mixed, browse, checkout, errors, slow, spike" >&2
+    echo "Invalid MODE '${MODE}'. Must be one of: mixed, browse, checkout, errors, slow, spike, logs" >&2
     exit 1
     ;;
 esac
@@ -268,6 +273,48 @@ dispatch_request() {
       ;;
   esac
 }
+
+if [[ "${MODE}" == "logs" ]]; then
+  echo "Starting ShopLite traffic generator: url=${BASE_URL} mode=logs duration=${DURATION}s interval=2.5s"
+
+  START_TS="$(date +%s)"
+  END_TS=$(( START_TS + DURATION ))
+  SEQ=0
+  NEXT_REPORT_TS=$(( START_TS + 5 ))
+
+  while [[ "${STOP_REQUESTED}" -eq 0 ]]; do
+    NOW_TS="$(date +%s)"
+    if [[ "${NOW_TS}" -ge "${END_TS}" ]]; then
+      break
+    fi
+
+    SEQ=$(( SEQ + 1 ))
+    case $(( SEQ % 4 )) in
+      1) payload='{"count":100,"level":"mixed","mode":"traffic-sh"}' ;;
+      2) payload='{"count":50,"level":"error","mode":"traffic-sh"}' ;;
+      3) payload='{"count":40,"level":"warn","mode":"traffic-sh"}' ;;
+      0) payload='{"count":80,"level":"info","mode":"traffic-sh"}' ;;
+    esac
+    send_req POST "/api/admin/generate-logs" "${payload}"
+
+    NOW_TS="$(date +%s)"
+    if [[ "${NOW_TS}" -ge "${NEXT_REPORT_TS}" ]]; then
+      echo "  ... ${SEQ} log bursts dispatched ($(( NOW_TS - START_TS ))s elapsed)"
+      NEXT_REPORT_TS=$(( NOW_TS + 5 ))
+    fi
+
+    # Sleep 2.5s in 0.5s increments so rate limit (>=2s) is respected and exits stay responsive.
+    for _ in 1 2 3 4 5; do
+      if [[ "${STOP_REQUESTED}" -eq 1 ]] || [[ "$(date +%s)" -ge "${END_TS}" ]]; then
+        break
+      fi
+      sleep 0.5
+    done
+  done
+
+  print_summary
+  exit 0
+fi
 
 echo "Starting ShopLite traffic generator: url=${BASE_URL} mode=${MODE} duration=${DURATION}s rps=${EFFECTIVE_RPS}"
 

@@ -23,10 +23,10 @@ COPY packages/web/package.json packages/web/package.json
 
 RUN npm ci --omit=dev --workspace=packages/backend --include-workspace-root=false && npm cache clean --force
 
-COPY --from=builder /app/packages/backend/dist /app/packages/backend/dist
-COPY --from=builder /app/packages/web/dist /app/packages/web/dist
+COPY --from=builder --chown=root:root /app/packages/backend/dist /app/packages/backend/dist
+COPY --from=builder --chown=root:root /app/packages/web/dist /app/packages/web/dist
 
-RUN mkdir -p /data && chown -R node:node /data /app
+RUN mkdir -p /data && chown -R root:root /app && chmod -R a-w /app && chown -R node:node /data
 
 ENV NODE_ENV=production \
     PORT=4101 \
@@ -36,5 +36,8 @@ ENV NODE_ENV=production \
 
 USER node
 EXPOSE 4101
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+  CMD node -e "fetch('http://127.0.0.1:' + (process.env.PORT || 4101) + '/api/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
 
 CMD ["node", "packages/backend/dist/index.js"]

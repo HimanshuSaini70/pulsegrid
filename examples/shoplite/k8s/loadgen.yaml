@@ -15,10 +15,17 @@ spec:
       labels:
         app: shoplite-loadgen
     spec:
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: loadgen
           image: curlimages/curl:8.11.1
           imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
           env:
             - name: RPS
               value: "3"
@@ -35,8 +42,14 @@ spec:
               done
               echo "Starting ShopLite traffic generator (RPS=${RPS}, interval=${INTERVAL}s)..."
               i=0
+              last_log_ts=0
               while true; do
                 i=$((i + 1))
+                now_ts="$(date +%s)"
+                if [ $(( now_ts - last_log_ts )) -ge 25 ]; then
+                  last_log_ts="$now_ts"
+                  curl -s -o /dev/null --max-time 5 -X POST -H "Content-Type: application/json" -d '{"count":15,"level":"mixed","mode":"loadgen"}' "$API_URL/api/admin/generate-logs" || true
+                fi
                 pid12=$(( (i % 12) + 1 ))
                 pid15=$(( (i % 15) + 1 ))
                 if [ $(( i % 20 )) -eq 0 ]; then

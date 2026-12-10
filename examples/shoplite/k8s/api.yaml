@@ -15,10 +15,20 @@ spec:
       labels:
         app: shoplite-api
     spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: shoplite-api
           image: shoplite-app:1.0.0
           imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
           ports:
             - containerPort: 8080
               name: http
@@ -46,11 +56,20 @@ spec:
             - name: PGPORT
               value: "5432"
             - name: PGUSER
-              value: shoplite
+              valueFrom:
+                secretKeyRef:
+                  name: shoplite-db-credentials
+                  key: POSTGRES_USER
             - name: PGPASSWORD
-              value: shoplite
+              valueFrom:
+                secretKeyRef:
+                  name: shoplite-db-credentials
+                  key: POSTGRES_PASSWORD
             - name: PGDATABASE
-              value: shoplite
+              valueFrom:
+                secretKeyRef:
+                  name: shoplite-db-credentials
+                  key: POSTGRES_DB
             - name: REDIS_HOST
               value: redis
             - name: REDIS_PORT

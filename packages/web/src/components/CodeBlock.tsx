@@ -53,9 +53,9 @@ export const CodeBlock: React.FC<CodeBlockProps> = ({
 
   return (
     <div
-      className={`group overflow-hidden rounded-lg border border-white/10 bg-[#09090b] shadow-sm ${className}`}
+      className={`group overflow-hidden rounded-lg border border-pg-border-strong bg-pg-bg shadow-sm ${className}`}
     >
-      <div className="flex items-center justify-between border-b border-white/[0.07] bg-[#0f1117] px-3.5 py-2">
+      <div className="flex items-center justify-between border-b border-pg-border bg-pg-surface px-3.5 py-2">
         <div className="flex items-center gap-2 text-xs text-zinc-400">
           <Terminal className="h-3.5 w-3.5 text-emerald-400/80" />
           <span className="font-mono font-medium text-zinc-300">{headerLabel}</span>

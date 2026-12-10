@@ -18,6 +18,13 @@ spec:
         app.kubernetes.io/name: {{ include "pulsegrid.name" . }}
         app.kubernetes.io/component: mcp-server
     spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
@@ -26,6 +33,11 @@ spec:
         - name: mcp-server
           image: "{{ .Values.mcpServer.image.repository }}:{{ .Values.mcpServer.image.tag }}"
           imagePullPolicy: {{ .Values.mcpServer.image.pullPolicy }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
           ports:
             - name: mcp-http
               containerPort: {{ .Values.mcpServer.service.port }}
@@ -34,8 +46,15 @@ spec:
               value: {{ .Values.mcpServer.service.port | quote }}
             - name: PULSEGRID_API_URL
               value: "http://{{ include "pulsegrid.fullname" . }}-control-plane:{{ .Values.controlPlane.service.apiPort }}"
+            {{- if or .Values.auth.existingSecret .Values.auth.token }}
+            - name: PULSEGRID_API_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.auth.existingSecret | default (printf "%s-auth" (include "pulsegrid.fullname" .)) }}
+                  key: {{ .Values.auth.secretKey | default "api-token" }}
+            {{- end }}
             {{- range $k, $v := .Values.mcpServer.env }}
-            {{- if and (ne $k "MCP_PORT") (ne $k "PULSEGRID_API_URL") }}
+            {{- if and (ne $k "MCP_PORT") (ne $k "PULSEGRID_API_URL") (ne $k "PULSEGRID_API_TOKEN") }}
             - name: {{ $k }}
               value: {{ $v | quote }}
             {{- end }}
@@ -52,8 +71,14 @@ spec:
               port: mcp-http
             initialDelaySeconds: 5
             periodSeconds: 10
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
           resources:
             {{- toYaml .Values.mcpServer.resources | nindent 12 }}
+      volumes:
+        - name: tmp
+          emptyDir: {}
 ---
 apiVersion: v1
 kind: Service

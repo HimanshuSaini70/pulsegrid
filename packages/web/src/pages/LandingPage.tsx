@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 import { CodeBlock } from '../components/CodeBlock';
 import { Badge } from '../components/Badge';
+import { ThemeToggle } from '../components/ThemeToggle';
 import { usePulseGrid } from '../context/PulseGridContext';
 import { fmt } from '../utils/format';
 
@@ -146,9 +147,9 @@ export const LandingPage: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-[#09090b] text-zinc-100">
+    <div className="min-h-screen bg-pg-bg text-zinc-100">
       {/* Sticky Top Navbar */}
-      <header className="sticky top-0 z-40 border-b border-white/[0.08] bg-[#09090b]/85 backdrop-blur-md">
+      <header className="sticky top-0 z-40 border-b border-white/[0.08] bg-pg-bg/85 backdrop-blur-md">
         <div className="mx-auto flex max-w-7xl items-center justify-between px-4 py-3.5 sm:px-6">
           <Link to="/" className="flex items-center gap-2.5">
             <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-emerald-500/40 bg-emerald-500/10 text-emerald-400">
@@ -178,6 +179,7 @@ export const LandingPage: React.FC = () => {
           </nav>
 
           <div className="flex items-center gap-2.5">
+            <ThemeToggle compact />
             <Link
               to="/docs"
               className="hidden rounded-lg border border-white/10 px-3 py-1.5 text-xs font-medium text-zinc-300 transition hover:border-white/20 hover:text-white sm:inline-flex"
@@ -200,7 +202,7 @@ export const LandingPage: React.FC = () => {
         <div className="pointer-events-none absolute inset-x-0 -top-40 mx-auto h-96 max-w-4xl rounded-full bg-emerald-500/10 blur-3xl" />
         <div className="mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:py-24">
           <div className="mx-auto max-w-4xl text-center">
-            <div className="mb-6 inline-flex flex-wrap items-center justify-center gap-2.5 rounded-full border border-emerald-500/30 bg-[#0f1117]/90 px-3.5 py-1.5 text-xs">
+            <div className="mb-6 inline-flex flex-wrap items-center justify-center gap-2.5 rounded-full border border-emerald-500/30 bg-pg-surface/90 px-3.5 py-1.5 text-xs">
               <Badge
                 status={sseConnected ? 'live' : 'healthy'}
                 label={sseConnected ? 'LIVE TELEMETRY STREAM' : 'OTEL + EBPF + MCP READY'}
@@ -244,7 +246,7 @@ export const LandingPage: React.FC = () => {
               </Link>
               <Link
                 to="/docs"
-                className="inline-flex items-center gap-2 rounded-lg border border-white/15 bg-[#0f1117] px-5 py-2.5 text-sm font-semibold text-zinc-200 transition hover:border-white/30 hover:text-white"
+                className="inline-flex items-center gap-2 rounded-lg border border-white/15 bg-pg-surface px-5 py-2.5 text-sm font-semibold text-zinc-200 transition hover:border-white/30 hover:text-white"
               >
                 <Terminal className="h-4 w-4 text-emerald-400" />
                 <span>Read Docs (8 Guides)</span>
@@ -300,8 +302,8 @@ docker compose --profile infra --profile apm --profile logs --profile mcp up -d`
                 key={mod.id}
                 className={`flex flex-col justify-between rounded-xl border p-4 transition ${
                   enabled
-                    ? 'border-emerald-500/25 bg-[#0f1117]'
-                    : 'border-white/[0.06] bg-[#09090b] opacity-70'
+                    ? 'border-emerald-500/25 bg-pg-surface'
+                    : 'border-white/[0.06] bg-pg-bg opacity-70'
                 }`}
               >
                 <div>
@@ -350,7 +352,7 @@ docker compose --profile infra --profile apm --profile logs --profile mcp up -d`
       </section>
 
       {/* Enterprise Comparison Matrix */}
-      <section id="comparison" className="border-y border-white/[0.08] bg-[#0f1117]/40 py-16">
+      <section id="comparison" className="border-y border-white/[0.08] bg-pg-surface/40 py-16">
         <div className="mx-auto max-w-7xl px-4 sm:px-6">
           <div className="mb-8">
             <div className="mb-2 inline-flex items-center gap-1.5 font-mono text-xs uppercase tracking-wider text-cyan-400">
@@ -366,10 +368,10 @@ docker compose --profile infra --profile apm --profile logs --profile mcp up -d`
             </p>
           </div>
 
-          <div className="overflow-x-auto rounded-xl border border-white/[0.08] bg-[#09090b]">
+          <div className="overflow-x-auto rounded-xl border border-white/[0.08] bg-pg-bg">
             <table className="w-full min-w-[820px] border-collapse text-left text-xs">
               <thead>
-                <tr className="border-b border-white/[0.08] bg-[#0f1117] text-zinc-400">
+                <tr className="border-b border-white/[0.08] bg-pg-surface text-zinc-400">
                   <th className="px-4 py-3.5 font-semibold uppercase tracking-wider">Capability</th>
                   <th className="px-4 py-3.5 font-semibold text-emerald-300 bg-emerald-500/[0.06] border-x border-emerald-500/20">
                     <div className="flex items-center gap-1.5">
@@ -467,13 +469,13 @@ docker compose --profile infra --profile apm --profile logs --profile mcp up -d`
             return (
               <div
                 key={stage.step}
-                className="relative flex flex-col rounded-xl border border-white/[0.08] bg-[#0f1117] p-5"
+                className="relative flex flex-col rounded-xl border border-white/[0.08] bg-pg-surface p-5"
               >
                 <div className="mb-3 flex items-center justify-between">
                   <span className="font-mono text-[11px] font-semibold text-zinc-500">
                     {stage.step}
                   </span>
-                  <div className={`rounded-lg border bg-[#09090b] p-2 ${stage.accent}`}>
+                  <div className={`rounded-lg border bg-pg-bg p-2 ${stage.accent}`}>
                     <Icon className="h-4 w-4" />
                   </div>
                 </div>
@@ -493,7 +495,7 @@ docker compose --profile infra --profile apm --profile logs --profile mcp up -d`
       </section>
 
       {/* 18+ Integrations Showcase */}
-      <section className="border-t border-white/[0.08] bg-[#0f1117]/30 py-16">
+      <section className="border-t border-white/[0.08] bg-pg-surface/30 py-16">
         <div className="mx-auto max-w-7xl px-4 sm:px-6">
           <div className="mb-8 flex flex-wrap items-end justify-between gap-4">
             <div>
@@ -511,7 +513,7 @@ docker compose --profile infra --profile apm --profile logs --profile mcp up -d`
             </div>
             <Link
               to="/console/integrations"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#0f1117] px-3.5 py-2 text-xs font-medium text-zinc-200 hover:border-white/25 hover:text-white"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-pg-surface px-3.5 py-2 text-xs font-medium text-zinc-200 hover:border-white/25 hover:text-white"
             >
               <span>Browse All Integrations</span>
               <ArrowRight className="h-3.5 w-3.5" />
@@ -522,7 +524,7 @@ docker compose --profile infra --profile apm --profile logs --profile mcp up -d`
             {INTEGRATIONS_LIST.map((item) => (
               <div
                 key={item.name}
-                className="rounded-lg border border-white/[0.07] bg-[#09090b] px-3 py-2.5 transition hover:border-emerald-500/30"
+                className="rounded-lg border border-white/[0.07] bg-pg-bg px-3 py-2.5 transition hover:border-emerald-500/30"
               >
                 <div className="text-xs font-semibold text-zinc-200">{item.name}</div>
                 <div className="mt-0.5 font-mono text-[10px] text-zinc-500">{item.category}</div>
@@ -585,7 +587,7 @@ sdk.start();`}
       </section>
 
       {/* Footer */}
-      <footer className="border-t border-white/[0.08] bg-[#09090b] py-8">
+      <footer className="border-t border-white/[0.08] bg-pg-bg py-8">
         <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-4 px-4 text-xs text-zinc-500 sm:flex-row sm:px-6">
           <div className="flex items-center gap-2">
             <Activity className="h-4 w-4 text-emerald-400" />

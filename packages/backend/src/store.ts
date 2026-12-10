@@ -6,6 +6,7 @@ import {
   ActiveChaos,
   AlertIncident,
   AlertRule,
+  ChangeEvent,
   ChaosType,
   ExternalBackendStatus,
   HostMetrics,
@@ -36,6 +37,14 @@ export const DATA_DIR = process.env.DATA_DIR
   ? path.resolve(process.env.DATA_DIR)
   : path.resolve(REPO_ROOT, 'data');
 export const CONFIG_FILE_PATH = path.resolve(DATA_DIR, 'config.json');
+export const ALERTS_STATE_FILE_PATH = path.resolve(DATA_DIR, 'alerts-state.json');
+export const BOOTSTRAP_CONFIG_PATH = process.env.BOOTSTRAP_CONFIG_PATH
+  ? path.resolve(process.env.BOOTSTRAP_CONFIG_PATH)
+  : '';
+export const MAX_INCIDENTS = 200;
+export const MAX_ALERT_RULES = 200;
+export const MAX_UPTIME_MONITORS = 100;
+export const MAX_SLO_CONFIGS = 100;
 
 const DEFAULT_MODULES: ModuleConfig[] = [
   {
@@ -114,13 +123,13 @@ const DEFAULT_MODULES: ModuleConfig[] = [
     id: 'mcp',
     name: 'AI MCP Server & Studio',
     category: 'AI Operations',
-    description: 'Model Context Protocol server exposing 15 live observability & RCA tools for AI agents.',
+    description: 'Model Context Protocol server exposing 18 live observability & RCA tools for AI agents.',
     enabled: true,
     port: 4102,
     dockerProfile: 'mcp',
     helmKey: 'mcp.enabled',
     status: 'active',
-    features: ['15 Observability Tools', 'Automated RCA', 'Direct Web Studio', 'Claude/Cursor Ready'],
+    features: ['18 Observability Tools', 'Automated RCA', 'Direct Web Studio', 'Claude/Cursor Ready'],
   },
   {
     id: 'ebpf',
@@ -392,6 +401,9 @@ const DEFAULT_ALERT_RULES: AlertRule[] = [
     enabled: true,
     description: 'Triggers when any microservice 5xx error rate exceeds 3.0%.',
     windowSec: 60,
+    forSec: 0,
+    resolveAfterSec: 30,
+    isBuiltin: true,
   },
   {
     id: 'rule-high-p95-latency',
@@ -404,6 +416,9 @@ const DEFAULT_ALERT_RULES: AlertRule[] = [
     enabled: true,
     description: 'Triggers when service p95 response latency rises above 350ms.',
     windowSec: 60,
+    forSec: 0,
+    resolveAfterSec: 30,
+    isBuiltin: true,
   },
   {
     id: 'rule-host-cpu-saturation',
@@ -416,6 +431,9 @@ const DEFAULT_ALERT_RULES: AlertRule[] = [
     enabled: true,
     description: 'Triggers when host or database CPU utilization exceeds 88%.',
     windowSec: 120,
+    forSec: 0,
+    resolveAfterSec: 30,
+    isBuiltin: true,
   },
   {
     id: 'rule-slo-burn-rate',
@@ -428,6 +446,9 @@ const DEFAULT_ALERT_RULES: AlertRule[] = [
     enabled: true,
     description: 'Triggers when 5m SLO error budget burn rate exceeds 2.0x.',
     windowSec: 300,
+    forSec: 0,
+    resolveAfterSec: 30,
+    isBuiltin: true,
   },
   {
     id: 'rule-uptime-down',
@@ -440,6 +461,9 @@ const DEFAULT_ALERT_RULES: AlertRule[] = [
     enabled: true,
     description: 'Triggers when an active synthetic HTTP monitor fails consecutive checks.',
     windowSec: 30,
+    forSec: 0,
+    resolveAfterSec: 30,
+    isBuiltin: true,
   },
   {
     id: 'rule-k8s-pod-crashloop',
@@ -452,6 +476,9 @@ const DEFAULT_ALERT_RULES: AlertRule[] = [
     enabled: true,
     description: 'Triggers when any Kubernetes pod is critical (CrashLoopBackOff/ImagePullBackOff/Failed) or restarts increase within 5m.',
     windowSec: 300,
+    forSec: 0,
+    resolveAfterSec: 30,
+    isBuiltin: true,
   },
   {
     id: 'rule-k8s-node-not-ready',
@@ -464,6 +491,24 @@ const DEFAULT_ALERT_RULES: AlertRule[] = [
     enabled: true,
     description: 'Triggers when any Kubernetes cluster node reports NotReady status.',
     windowSec: 60,
+    forSec: 0,
+    resolveAfterSec: 30,
+    isBuiltin: true,
+  },
+  {
+    id: 'rule-service-error-log-spike',
+    name: 'Service Error Log Spike',
+    service: '*',
+    metric: 'logErrorCount',
+    condition: '>',
+    threshold: 25,
+    severity: 'warning',
+    enabled: true,
+    description: 'Triggers when services emit more than 25 ERROR/FATAL logs within 60 seconds.',
+    windowSec: 60,
+    forSec: 0,
+    resolveAfterSec: 30,
+    isBuiltin: true,
   },
 ];
 
@@ -544,6 +589,7 @@ class TelemetryStore {
     delta: number;
     ts: number;
   }> = [];
+  public changeEvents: ChangeEvent[] = [];
   public topology: { nodes: TopologyNode[]; edges: TopologyEdge[] } = {
     nodes: [],
     edges: [],
@@ -578,9 +624,65 @@ class TelemetryStore {
   };
 
   private writeChain: Promise<void> = Promise.resolve();
+  private alertsWriteChain: Promise<void> = Promise.resolve();
 
   constructor() {
     this.loadPersistedConfig();
+  }
+
+  private applyBootstrapConfigAndEnvOverrides(): void {
+    if (BOOTSTRAP_CONFIG_PATH && fs.existsSync(BOOTSTRAP_CONFIG_PATH)) {
+      try {
+        const raw = fs.readFileSync(BOOTSTRAP_CONFIG_PATH, 'utf-8');
+        const parsed = JSON.parse(raw) as {
+          modules?: Record<string, boolean>;
+          integrations?: Record<string, boolean>;
+        };
+        if (parsed.modules && typeof parsed.modules === 'object') {
+          for (const mod of this.modules) {
+            if (typeof parsed.modules[mod.id] === 'boolean') {
+              mod.enabled = parsed.modules[mod.id];
+              mod.status = this.computeModuleStatus(mod);
+            }
+          }
+        }
+        if (parsed.integrations && typeof parsed.integrations === 'object') {
+          const integrationAliasMap: Record<string, string> = {
+            kubernetes: 'kubernetes',
+            redis: 'redis',
+            postgresql: 'postgresql',
+            nginx: 'nginx',
+            ebpfBeyla: 'java-ebpf',
+          };
+          for (const [k, v] of Object.entries(parsed.integrations)) {
+            if (typeof v !== 'boolean') continue;
+            const targetId = integrationAliasMap[k] ?? k;
+            const integ = this.integrations.find((i) => i.id === targetId);
+            if (integ) {
+              integ.enabled = v;
+              integ.status = integ.enabled ? 'active' : 'disabled';
+            }
+          }
+        }
+      } catch (err) {
+        console.error(
+          `[PulseGrid Store] Failed to read bootstrap config at ${BOOTSTRAP_CONFIG_PATH}:`,
+          err
+        );
+      }
+    }
+
+    for (const mod of this.modules) {
+      const envKey = `PULSEGRID_MODULE_${mod.id.toUpperCase()}`;
+      const envVal = process.env[envKey]?.trim().toLowerCase();
+      if (envVal === 'true' || envVal === '1') {
+        mod.enabled = true;
+        mod.status = this.computeModuleStatus(mod);
+      } else if (envVal === 'false' || envVal === '0') {
+        mod.enabled = false;
+        mod.status = this.computeModuleStatus(mod);
+      }
+    }
   }
 
   public loadPersistedConfig(): void {
@@ -609,7 +711,7 @@ class TelemetryStore {
           this.demoWorkloadEnabled = parsed.demoWorkloadEnabled;
         }
         if (Array.isArray(parsed.slos) && parsed.slos.length > 0) {
-          this.sloConfigs = parsed.slos;
+          this.sloConfigs = parsed.slos.slice(0, MAX_SLO_CONFIGS);
         }
         if (parsed.alertRules) {
           for (const rule of this.alertRules) {
@@ -619,7 +721,9 @@ class TelemetryStore {
           }
         }
         if (Array.isArray(parsed.uptimeMonitors) && parsed.uptimeMonitors.length > 0) {
-          this.uptimeMonitors = parsed.uptimeMonitors.map((m) => this.createEmptyMonitor(m));
+          this.uptimeMonitors = parsed.uptimeMonitors
+            .slice(0, MAX_UPTIME_MONITORS)
+            .map((m) => this.createEmptyMonitor(m));
           if (process.env.MCP_HEALTH_URL) {
             const mcpMon = this.uptimeMonitors.find((m) => m.id === 'mon-mcp-http');
             if (mcpMon) {
@@ -630,11 +734,68 @@ class TelemetryStore {
           this.uptimeMonitors = DEFAULT_UPTIME_SEED.map((m) => this.createEmptyMonitor(m));
         }
       } else {
+        this.applyBootstrapConfigAndEnvOverrides();
         this.uptimeMonitors = DEFAULT_UPTIME_SEED.map((m) => this.createEmptyMonitor(m));
-        this.persistSync();
+        try {
+          this.persistSync();
+        } catch (err) {
+          console.error('[PulseGrid Store] Initial persistSync failed:', err);
+        }
       }
-    } catch {
+    } catch (err) {
+      console.error(`[PulseGrid Store] Failed to load ${CONFIG_FILE_PATH}, using defaults:`, err);
+      this.applyBootstrapConfigAndEnvOverrides();
       this.uptimeMonitors = DEFAULT_UPTIME_SEED.map((m) => this.createEmptyMonitor(m));
+    }
+    this.loadPersistedAlertsState();
+  }
+
+  public loadPersistedAlertsState(): void {
+    try {
+      if (!fs.existsSync(ALERTS_STATE_FILE_PATH)) return;
+      const raw = fs.readFileSync(ALERTS_STATE_FILE_PATH, 'utf-8');
+      const parsed = JSON.parse(raw) as {
+        rules?: AlertRule[];
+        incidents?: AlertIncident[];
+      };
+
+      if (Array.isArray(parsed.rules)) {
+        const savedById = new Map<string, AlertRule>();
+        for (const r of parsed.rules) {
+          if (r && typeof r.id === 'string' && r.id) {
+            savedById.set(r.id, r);
+          }
+        }
+        const merged: AlertRule[] = [];
+        const seenIds = new Set<string>();
+        for (const def of this.alertRules) {
+          const saved = savedById.get(def.id);
+          if (saved) {
+            merged.push({ ...def, ...saved, isBuiltin: def.isBuiltin ?? saved.isBuiltin });
+          } else {
+            merged.push(def);
+          }
+          seenIds.add(def.id);
+        }
+        for (const r of parsed.rules) {
+          if (r && typeof r.id === 'string' && !seenIds.has(r.id)) {
+            merged.push(r);
+            seenIds.add(r.id);
+          }
+        }
+        this.alertRules = merged.slice(0, MAX_ALERT_RULES);
+      }
+
+      if (Array.isArray(parsed.incidents)) {
+        this.incidents = parsed.incidents
+          .filter((inc) => inc && typeof inc.id === 'string' && typeof inc.ruleId === 'string')
+          .slice(0, MAX_INCIDENTS);
+      }
+    } catch (err) {
+      console.error(
+        `[PulseGrid Store] Failed to load ${ALERTS_STATE_FILE_PATH}, using defaults:`,
+        err
+      );
     }
   }
 
@@ -655,7 +816,7 @@ class TelemetryStore {
       uptime24h: 100,
       avgLatencyMs: 0,
       lastStatusCode: 200,
-      sslDaysRemaining: seed.url.startsWith('https://') ? 82 : null,
+      sslDaysRemaining: null,
       lastCheckedAt: new Date().toISOString(),
       checks: [],
     };
@@ -713,25 +874,91 @@ class TelemetryStore {
   public persistSync(): void {
     const dir = path.dirname(CONFIG_FILE_PATH);
     fs.mkdirSync(dir, { recursive: true });
-    const tmpPath = `${CONFIG_FILE_PATH}.${process.pid}.tmp`;
-    fs.writeFileSync(tmpPath, JSON.stringify(this.buildPersistedPayload(), null, 2), 'utf-8');
-    fs.renameSync(tmpPath, CONFIG_FILE_PATH);
+    const tmpPath = `${CONFIG_FILE_PATH}.${process.pid}.${Date.now()}.tmp`;
+    const payload = JSON.stringify(this.buildPersistedPayload(), null, 2);
+    let fd: number | null = null;
+    try {
+      fd = fs.openSync(tmpPath, 'w');
+      fs.writeFileSync(fd, payload, 'utf-8');
+      fs.fsyncSync(fd);
+      fs.closeSync(fd);
+      fd = null;
+      fs.renameSync(tmpPath, CONFIG_FILE_PATH);
+    } finally {
+      if (fd !== null) {
+        try {
+          fs.closeSync(fd);
+        } catch {
+          // ignore close error
+        }
+      }
+      if (fs.existsSync(tmpPath)) {
+        try {
+          fs.unlinkSync(tmpPath);
+        } catch {
+          // ignore cleanup error
+        }
+      }
+    }
+  }
+
+  private async writeJsonFileAtomic(filePath: string, payload: string): Promise<void> {
+    const dir = path.dirname(filePath);
+    await fs.promises.mkdir(dir, { recursive: true });
+    const tmpPath = `${filePath}.${process.pid}.${Date.now()}.${Math.random().toString(16).slice(2, 6)}.tmp`;
+    let handle: fs.promises.FileHandle | null = null;
+    try {
+      handle = await fs.promises.open(tmpPath, 'w');
+      await handle.writeFile(payload, 'utf-8');
+      await handle.sync();
+      await handle.close();
+      handle = null;
+      await fs.promises.rename(tmpPath, filePath);
+    } finally {
+      if (handle !== null) {
+        await handle.close().catch(() => {});
+      }
+      await fs.promises.unlink(tmpPath).catch(() => {});
+    }
+  }
+
+  public persistStrict(): Promise<void> {
+    const payload = JSON.stringify(this.buildPersistedPayload(), null, 2);
+    const nextWrite = this.writeChain.then(() => this.writeJsonFileAtomic(CONFIG_FILE_PATH, payload));
+    this.writeChain = nextWrite.catch(() => {
+      // Keep writeChain recoverable for future mutations
+    });
+    return nextWrite;
   }
 
   public persist(): Promise<void> {
-    const payload = JSON.stringify(this.buildPersistedPayload(), null, 2);
-    this.writeChain = this.writeChain
-      .then(async () => {
-        const dir = path.dirname(CONFIG_FILE_PATH);
-        await fs.promises.mkdir(dir, { recursive: true });
-        const tmpPath = `${CONFIG_FILE_PATH}.${process.pid}.${Date.now()}.tmp`;
-        await fs.promises.writeFile(tmpPath, payload, 'utf-8');
-        await fs.promises.rename(tmpPath, CONFIG_FILE_PATH);
-      })
-      .catch((err) => {
-        console.error('[PulseGrid Store] Persist error:', err);
-      });
-    return this.writeChain;
+    return this.persistStrict().catch((err) => {
+      console.error('[PulseGrid Store] Persist error:', err);
+    });
+  }
+
+  public persistAlertsStateStrict(): Promise<void> {
+    const payload = JSON.stringify(
+      {
+        rules: this.alertRules,
+        incidents: this.incidents.slice(0, MAX_INCIDENTS),
+      },
+      null,
+      2
+    );
+    const nextWrite = this.alertsWriteChain.then(() =>
+      this.writeJsonFileAtomic(ALERTS_STATE_FILE_PATH, payload)
+    );
+    this.alertsWriteChain = nextWrite.catch(() => {
+      // Keep alertsWriteChain recoverable for future mutations
+    });
+    return nextWrite;
+  }
+
+  public persistAlertsState(): Promise<void> {
+    return this.persistAlertsStateStrict().catch((err) => {
+      console.error('[PulseGrid Store] Alerts state persist error:', err);
+    });
   }
 
   public getEnabledModuleIds(): ModuleId[] {
@@ -750,11 +977,39 @@ class TelemetryStore {
       this.activeChaos = null;
       return null;
     }
+    const safeDuration = Number.isFinite(durationSec)
+      ? Math.min(3600, Math.max(10, Math.round(durationSec)))
+      : 120;
     this.activeChaos = {
       type,
-      expiresAt: Date.now() + Math.max(10, durationSec) * 1000,
+      expiresAt: Date.now() + safeDuration * 1000,
     };
     return this.activeChaos;
+  }
+
+  public addIncident(incident: AlertIncident): void {
+    this.incidents.unshift(incident);
+    while (this.incidents.length > MAX_INCIDENTS) {
+      let evictIdx = -1;
+      for (let i = this.incidents.length - 1; i >= 0; i -= 1) {
+        if (this.incidents[i].status === 'resolved') {
+          evictIdx = i;
+          break;
+        }
+      }
+      if (evictIdx === -1) {
+        for (let i = this.incidents.length - 1; i >= 0; i -= 1) {
+          if (this.incidents[i].status === 'acknowledged') {
+            evictIdx = i;
+            break;
+          }
+        }
+      }
+      if (evictIdx === -1) {
+        evictIdx = this.incidents.length - 1;
+      }
+      this.incidents.splice(evictIdx, 1);
+    }
   }
 
   public addMetricPoint(point: MetricSeriesPoint): void {
@@ -766,8 +1021,15 @@ class TelemetryStore {
 
   public addTrace(trace: TraceRecord): void {
     this.traces.unshift(trace);
-    if (this.traces.length > 200) {
-      this.traces.length = 200;
+    if (this.traces.length > 1500) {
+      this.traces.length = 1500;
+    }
+  }
+
+  public addChangeEvent(event: ChangeEvent): void {
+    this.changeEvents.unshift(event);
+    if (this.changeEvents.length > 500) {
+      this.changeEvents.length = 500;
     }
   }
 

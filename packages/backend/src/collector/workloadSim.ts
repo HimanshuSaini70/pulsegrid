@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { refreshOtlpServices } from '../engine/serviceAggregator.js';
+import { recordRequest } from '../engine/sloRecorder.js';
 import { store } from '../store.js';
 import {
   InfraResource,
@@ -863,12 +864,41 @@ function generateDistributedTraceAndLogs(ts: number): void {
   }
 }
 
+function sampleSimulatedDurationMs(svc: ServiceStats): number {
+  const u = Math.random();
+  let val: number;
+  if (u < 0.5) {
+    val = svc.p50Ms * (0.4 + Math.random() * 0.6);
+  } else if (u < 0.95) {
+    val = svc.p50Ms + Math.random() * Math.max(1, svc.p95Ms - svc.p50Ms);
+  } else if (u < 0.99) {
+    val = svc.p95Ms + Math.random() * Math.max(1, svc.p99Ms - svc.p95Ms);
+  } else {
+    val = svc.p99Ms * (1 + Math.random() * 0.35);
+  }
+  return Math.max(1, Math.round(val));
+}
+
+function recordSimulatedRequests(stats: ServiceStats[], ts: number): void {
+  const errProbScale = 1 / 100;
+  for (const svc of stats) {
+    const count = Math.max(12, Math.min(80, Math.round(svc.rps * 0.05)));
+    const errProb = Math.min(1, Math.max(0, svc.errorRate * errProbScale));
+    for (let i = 0; i < count; i += 1) {
+      const durationMs = sampleSimulatedDurationMs(svc);
+      const isError = Math.random() < errProb;
+      recordRequest(svc.name, durationMs, isError, ts);
+    }
+  }
+}
+
 export function runSimulationTick(customTs?: number): void {
   const ts = customTs ?? Date.now();
   const nowIso = new Date(ts).toISOString();
 
   updateSimulatedInfra(nowIso);
   const stats = generateServiceStatsAndTopology();
+  recordSimulatedRequests(stats, ts);
   generateDistributedTraceAndLogs(ts);
 
   const gw = stats.find((s) => s.name === 'api-gateway')!;
@@ -916,4 +946,11 @@ export function startWorkloadSimulator(): void {
       runSimulationTick();
     }
   }, 2500);
+}
+
+export function stopWorkloadSimulator(): void {
+  if (simTimer) {
+    clearInterval(simTimer);
+    simTimer = null;
+  }
 }

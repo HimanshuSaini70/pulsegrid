@@ -15,12 +15,16 @@ export const IntegrationsPage: React.FC = () => {
   const [detailItem, setDetailItem] = useState<IntegrationConfig | null>(null);
   const [snippet, setSnippet] = useState<IntegrationSnippet | null>(null);
   const [loadingSnippet, setLoadingSnippet] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   const loadIntegrations = useCallback(async () => {
     setLoading(true);
     try {
       const list = await api.getIntegrations();
       setIntegrations(list);
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to load integrations');
     } finally {
       setLoading(false);
     }
@@ -55,9 +59,12 @@ export const IntegrationsPage: React.FC = () => {
   const handleToggle = async (e: React.MouseEvent, id: string, currentEnabled: boolean) => {
     e.stopPropagation();
     setBusyId(id);
+    setError(null);
     try {
       await api.toggleIntegration(id, !currentEnabled);
       await loadIntegrations();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to toggle integration');
     } finally {
       setBusyId(null);
     }
@@ -67,9 +74,12 @@ export const IntegrationsPage: React.FC = () => {
     setDetailItem(item);
     setSnippet(null);
     setLoadingSnippet(true);
+    setError(null);
     try {
       const data = await api.getIntegrationSnippet(item.id);
       setSnippet(data);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to load integration snippet');
     } finally {
       setLoadingSnippet(false);
     }
@@ -89,7 +99,12 @@ export const IntegrationsPage: React.FC = () => {
       </div>
 
       {/* Search + Category Pills */}
-      <div className="flex flex-col gap-3 rounded-xl border border-white/[0.08] bg-[#0f1117] p-3.5 sm:flex-row sm:items-center sm:justify-between">
+      {error && (
+        <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-2.5 text-xs text-red-300">
+          {error}
+        </div>
+      )}
+      <div className="flex flex-col gap-3 rounded-xl border border-white/[0.08] bg-pg-surface p-3.5 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex flex-wrap gap-1.5">
           {categories.map((cat) => (
             <button
@@ -114,7 +129,7 @@ export const IntegrationsPage: React.FC = () => {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search integrations..."
-            className="w-full rounded-lg border border-white/10 bg-[#09090b] py-1.5 pl-8 pr-3 text-xs text-zinc-200 placeholder-zinc-500 outline-none focus:border-cyan-500/50"
+            className="w-full rounded-lg border border-white/10 bg-pg-bg py-1.5 pl-8 pr-3 text-xs text-zinc-200 placeholder-zinc-500 outline-none focus:border-cyan-500/50"
           />
         </div>
       </div>
@@ -130,8 +145,8 @@ export const IntegrationsPage: React.FC = () => {
               onClick={() => openSnippetModal(item)}
               className={`flex cursor-pointer flex-col justify-between rounded-xl border p-4 transition hover:border-cyan-500/40 ${
                 item.enabled
-                  ? 'border-emerald-500/25 bg-[#0f1117]'
-                  : 'border-white/[0.07] bg-[#09090b]'
+                  ? 'border-emerald-500/25 bg-pg-surface'
+                  : 'border-white/[0.07] bg-pg-bg'
               }`}
             >
               <div>
@@ -198,7 +213,7 @@ export const IntegrationsPage: React.FC = () => {
       {/* Integration Snippet Detail Modal */}
       {detailItem && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs">
-          <div className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-xl border border-white/15 bg-[#0f1117] shadow-2xl">
+          <div className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-xl border border-white/15 bg-pg-surface shadow-2xl">
             <div className="flex items-center justify-between border-b border-white/[0.08] px-5 py-4">
               <div className="flex items-center gap-3">
                 <h2 className="text-base font-bold text-white">{detailItem.name} Integration</h2>

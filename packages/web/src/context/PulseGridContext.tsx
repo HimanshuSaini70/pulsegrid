@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import { api } from '../api/client';
+import { AUTH_CHANGED_EVENT, api, appendAuthToken } from '../api/client';
 import type {
   ChaosType,
   LogEntry,
@@ -86,7 +86,8 @@ export const PulseGridProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
     const connect = () => {
       if (closed) return;
-      es = new EventSource('/api/stream');
+      es?.close();
+      es = new EventSource(appendAuthToken('/api/stream'));
 
       es.onopen = () => {
         setSseConnected(true);
@@ -120,19 +121,30 @@ export const PulseGridProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         setSseConnected(false);
         es?.close();
         if (!closed) {
+          if (reconnectTimer) {
+            window.clearTimeout(reconnectTimer);
+          }
           reconnectTimer = window.setTimeout(connect, 3000);
         }
       };
     };
 
+    const handleAuthChanged = () => {
+      connect();
+      refreshOverview();
+      refreshModules();
+    };
+
     connect();
+    window.addEventListener(AUTH_CHANGED_EVENT, handleAuthChanged);
 
     return () => {
       closed = true;
+      window.removeEventListener(AUTH_CHANGED_EVENT, handleAuthChanged);
       es?.close();
       if (reconnectTimer) window.clearTimeout(reconnectTimer);
     };
-  }, []);
+  }, [refreshOverview, refreshModules]);
 
   const toggleModule = useCallback(
     async (id: string, enabled?: boolean) => {

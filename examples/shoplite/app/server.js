@@ -3,7 +3,7 @@
 const express = require('express');
 const { Pool } = require('pg');
 const Redis = require('ioredis');
-const { trace, SpanStatusCode } = require('@opentelemetry/api');
+const { context, trace, SpanStatusCode } = require('@opentelemetry/api');
 const { log } = require('./log');
 
 const SERVICE_ROLE = process.env.SERVICE_ROLE === 'orders' ? 'orders' : 'api';
@@ -65,8 +65,95 @@ let sharedRedis = null;
 
 pool.on('error', (err) => {
   markUnhealthy();
-  log('error', 'Unexpected Postgres pool error', { 'error.message': err.message });
+  log('error', 'Unexpected Postgres pool error', errorAttrs(err));
 });
+
+function errorAttrs(err, extra = {}) {
+  if (!err) return extra;
+  return {
+    ...extra,
+    'error.name': err.name || 'Error',
+    'error.message': err.message || String(err),
+    ...(err.stack ? { 'error.stack': err.stack } : {}),
+  };
+}
+
+function formatUserAgent(raw) {
+  if (!raw) return 'unknown';
+  const cleaned = String(raw).replace(/[\r\n\t]+/g, ' ').trim();
+  if (!cleaned) return 'unknown';
+  return cleaned.length > 64 ? `${cleaned.slice(0, 61)}...` : cleaned;
+}
+
+function extractClientIp(req) {
+  const forwarded = req.headers && req.headers['x-forwarded-for'];
+  if (forwarded) {
+    const first = String(forwarded).split(',')[0].trim();
+    if (first) return first;
+  }
+  return req.ip || req.socket?.remoteAddress || 'unknown';
+}
+
+function createAccessLogMiddleware() {
+  return (req, res, next) => {
+    const startNs = process.hrtime.bigint();
+    const reqCtx = context.active();
+    const rawPath = req.originalUrl ? req.originalUrl.split('?')[0] : req.path;
+
+    res.on('finish', () => {
+      const durationMs = Number((Number(process.hrtime.bigint() - startNs) / 1e6).toFixed(2));
+      const status = res.statusCode;
+      const isProbe = rawPath === '/healthz' || rawPath === '/metrics';
+
+      let level = 'info';
+      if (status >= 500) {
+        level = 'error';
+      } else if (status >= 400) {
+        level = 'warn';
+      } else if (isProbe) {
+        level = 'debug';
+      }
+
+      context.with(reqCtx, () => {
+        log(level, 'http request completed', {
+          method: req.method,
+          path: rawPath,
+          status,
+          durationMs,
+          clientIp: extractClientIp(req),
+          userAgent: formatUserAgent(req.headers && req.headers['user-agent']),
+        });
+      });
+    });
+
+    next();
+  };
+}
+
+function inferQueryName(sql) {
+  const normalized = String(sql || '').trim().replace(/\s+/g, ' ').toUpperCase();
+  if (normalized.startsWith('SELECT PG_SLEEP')) return 'pg_sleep';
+  if (normalized.startsWith('SELECT 1')) return 'health_ping';
+  if (normalized.startsWith('SELECT TO_REGCLASS')) return 'check_tables';
+  if (normalized.includes('FROM ORDERS O')) return 'list_orders';
+  if (normalized.includes('SUM(TOTAL_CENTS)')) return 'stats_orders_agg';
+  if (normalized.includes('LOW_STOCK_COUNT') && normalized.includes('GROUP BY CATEGORY')) return 'inventory_by_category';
+  if (normalized.includes('LOW_STOCK_COUNT')) return 'stats_products_agg';
+  if (normalized.includes('LEFT JOIN ORDERS')) return 'stats_top_products';
+  if (normalized.includes('WHERE NAME ILIKE')) return 'search_products';
+  if (normalized.includes('WHERE CATEGORY =')) return 'list_recommendations';
+  if (normalized.includes('WHERE ID = $1')) return 'get_product_by_id';
+  if (normalized.includes('FROM PRODUCTS ORDER BY')) return 'list_products';
+  if (normalized.startsWith('UPDATE PRODUCTS')) return 'update_product_stock';
+  if (normalized.startsWith('INSERT INTO ORDERS')) return 'insert_order';
+  return 'sql_query';
+}
+
+const ALLOWED_PAYMENT_METHODS = new Set(['card', 'apple_pay', 'wallet', 'bank_transfer']);
+function normalizePaymentMethod(raw) {
+  const normalized = String(raw || 'card').trim().toLowerCase();
+  return ALLOWED_PAYMENT_METHODS.has(normalized) ? normalized : 'card';
+}
 
 function markUnhealthy() {
   dbHealthy = false;
@@ -126,7 +213,16 @@ async function invalidateProductCaches(redis, ids) {
     keys.push(`product:${id}`, `rec:${id}`);
   }
   if (keys.length > 0) {
-    await redis.del(...keys).catch(() => {});
+    const deleted = await redis.del(...keys).catch((err) => {
+      log('warn', 'Redis cache invalidation failed', errorAttrs(err, { operation: 'DEL', keys }));
+      return 0;
+    });
+    log('info', 'Redis cache invalidated', {
+      operation: 'DEL',
+      keys,
+      keyCount: keys.length,
+      deletedCount: deleted,
+    });
   }
 }
 
@@ -241,20 +337,27 @@ async function waitForTables(timeoutMs = 60000, { throwOnTimeout = true } = {}) 
 }
 
 async function apiQuery(text, params = []) {
+  const queryName = inferQueryName(text);
+  const startNs = process.hrtime.bigint();
   try {
     const res = await pool.query(text, params);
+    const durationMs = Number((Number(process.hrtime.bigint() - startNs) / 1e6).toFixed(2));
     if (!dbHealthy) {
       dbHealthy = true;
     }
+    if (durationMs >= 200) {
+      log('warn', 'Slow database query', { role: SERVICE_ROLE, queryName, durationMs, rowCount: res.rowCount ?? 0 });
+    } else {
+      log('debug', 'Database query completed', { role: SERVICE_ROLE, queryName, durationMs, rowCount: res.rowCount ?? 0 });
+    }
     return res;
   } catch (err) {
+    const durationMs = Number((Number(process.hrtime.bigint() - startNs) / 1e6).toFixed(2));
     if (isUndefinedTableError(err)) {
       dbHealthy = false;
       dbRecentlyUnhealthy = true;
       healthyStreak = 0;
-      log('warn', 'Missing schema detected (42P01), running self-healing ensureSchema()', {
-        'error.message': err.message,
-      });
+      log('warn', 'Missing schema detected (42P01), running self-healing ensureSchema()', errorAttrs(err, { queryName }));
       await ensureSchema();
       return pool.query(text, params);
     }
@@ -263,23 +366,31 @@ async function apiQuery(text, params = []) {
       dbRecentlyUnhealthy = true;
       healthyStreak = 0;
     }
+    log('error', 'Database query failed', errorAttrs(err, { role: SERVICE_ROLE, queryName, durationMs, code: err.code }));
     throw err;
   }
 }
 
 async function ordersQuery(text, params = []) {
+  const queryName = inferQueryName(text);
+  const startNs = process.hrtime.bigint();
   try {
     const res = await pool.query(text, params);
+    const durationMs = Number((Number(process.hrtime.bigint() - startNs) / 1e6).toFixed(2));
     tablesReady = true;
+    if (durationMs >= 200) {
+      log('warn', 'Slow database query', { role: SERVICE_ROLE, queryName, durationMs, rowCount: res.rowCount ?? 0 });
+    } else {
+      log('info', 'Orders DB query completed', { queryName, durationMs, rowCount: res.rowCount ?? 0 });
+    }
     return res;
   } catch (err) {
+    const durationMs = Number((Number(process.hrtime.bigint() - startNs) / 1e6).toFixed(2));
     if (isUndefinedTableError(err)) {
       tablesReady = false;
       ordersRecentlyUnhealthy = true;
       ordersHealthyStreak = 0;
-      log('warn', 'Orders service detected missing tables (42P01), waiting for recovery...', {
-        'error.message': err.message,
-      });
+      log('warn', 'Orders service detected missing tables (42P01), waiting for recovery...', errorAttrs(err, { queryName }));
       const recovered = await waitForTables(12000, { throwOnTimeout: false });
       if (recovered) {
         return pool.query(text, params);
@@ -289,6 +400,7 @@ async function ordersQuery(text, params = []) {
       ordersRecentlyUnhealthy = true;
       ordersHealthyStreak = 0;
     }
+    log('error', 'Database query failed', errorAttrs(err, { role: SERVICE_ROLE, queryName, durationMs, code: err.code }));
     throw err;
   }
 }
@@ -301,15 +413,262 @@ function recordErrorOnSpan(err) {
   }
 }
 
+const ALLOWED_LOG_LEVELS = new Set(['mixed', 'info', 'warn', 'error', 'debug']);
+
+function pickWeightedMixedLevel(seq) {
+  const slot = seq % 20;
+  if (slot < 11) return 'info'; // 55%
+  if (slot < 15) return 'warn'; // 20%
+  if (slot < 18) return 'error'; // 15%
+  return 'debug'; // 10%
+}
+
+function buildSyntheticLogEntry(targetLevel, seq, mode) {
+  const productId = (seq % 12) + 1;
+  const orderId = 1000 + (seq % 900);
+  const paymentMethods = ['card', 'apple_pay', 'wallet', 'bank_transfer'];
+  const paymentMethod = paymentMethods[seq % paymentMethods.length];
+  const paths = ['/api/products', `/api/products/${productId}`, '/api/orders', '/api/stats', '/api/search'];
+  const path = paths[seq % paths.length];
+
+  if (targetLevel === 'info') {
+    switch (seq % 5) {
+      case 0:
+        return {
+          msg: 'http request completed',
+          attrs: {
+            method: path === '/api/orders' && seq % 2 === 0 ? 'POST' : 'GET',
+            path,
+            status: 200,
+            durationMs: Number((4.5 + (seq % 35) * 0.7).toFixed(2)),
+            clientIp: `10.244.0.${10 + (seq % 40)}`,
+            userAgent: 'shoplite-synthetic/1.0',
+          },
+        };
+      case 1:
+        return {
+          msg: 'Order checkout completed',
+          attrs: {
+            orderId,
+            productId,
+            itemCount: (seq % 3) + 1,
+            totalCents: (seq % 4 + 1) * 4900,
+            paymentMethod,
+          },
+        };
+      case 2:
+        return {
+          msg: 'Redis cache hit',
+          attrs: {
+            operation: 'GET',
+            cacheKey: `product:${productId}`,
+            productId,
+            hit: true,
+          },
+        };
+      case 3:
+        return {
+          msg: 'Payment settlement latency',
+          attrs: {
+            step: 'payment_settlement',
+            orderId,
+            paymentMethod,
+            latencyMs: Number((7.2 + (seq % 18) * 1.1).toFixed(2)),
+            status: 'authorized',
+          },
+        };
+      default:
+        return {
+          msg: 'Catalog inventory synchronized',
+          attrs: {
+            productId,
+            warehouse: `us-east-${(seq % 3) + 1}`,
+            syncedItems: 12,
+            durationMs: 14 + (seq % 12),
+          },
+        };
+    }
+  }
+
+  if (targetLevel === 'warn') {
+    switch (seq % 5) {
+      case 0:
+        return {
+          msg: 'Redis cache eviction',
+          attrs: {
+            operation: 'EVICT',
+            cacheKey: `rec:${productId}`,
+            reason: 'maxmemory-lru',
+            evictedKeys: 1 + (seq % 4),
+          },
+        };
+      case 1:
+        return {
+          msg: 'DB connection pool wait',
+          attrs: {
+            poolActive: 5,
+            poolMax: 5,
+            waitingCount: 1 + (seq % 3),
+            waitMs: 18 + (seq % 45),
+          },
+        };
+      case 2:
+        return {
+          msg: 'Payment gateway timeout retry',
+          attrs: {
+            attempt: (seq % 2) + 1,
+            maxAttempts: 3,
+            gateway: 'stripe-sim',
+            orderId,
+            backoffMs: 150 * ((seq % 2) + 1),
+          },
+        };
+      case 3:
+        return {
+          msg: 'Insufficient inventory',
+          attrs: {
+            productId,
+            requested: 25,
+            available: seq % 4,
+          },
+        };
+      default:
+        return {
+          msg: 'Slow database query',
+          attrs: {
+            queryName: 'stats_top_products',
+            durationMs: 220 + (seq % 180),
+            rowCount: 5,
+          },
+        };
+    }
+  }
+
+  if (targetLevel === 'error') {
+    switch (seq % 4) {
+      case 0: {
+        const err = new Error(`Deadlock detected while updating stock for product ${productId}`);
+        err.name = 'DatabaseDeadlockError';
+        return {
+          msg: 'Database deadlocked transaction rolled back',
+          attrs: errorAttrs(err, {
+            sqlState: '40P01',
+            table: 'products',
+            productId,
+            orderId,
+          }),
+        };
+      }
+      case 1: {
+        const err = new Error(`Inventory count mismatch on product ${productId}`);
+        err.name = 'InventorySyncError';
+        return {
+          msg: 'Inventory sync mismatch',
+          attrs: errorAttrs(err, {
+            productId,
+            expectedStock: 24,
+            actualStock: 19,
+            warehouse: 'us-east-1',
+          }),
+        };
+      }
+      case 2: {
+        const err = new Error('Upstream payment processor timed out after 5000ms');
+        err.name = 'GatewayTimeoutError';
+        return {
+          msg: 'Payment gateway timeout',
+          attrs: errorAttrs(err, {
+            orderId,
+            paymentMethod,
+            timeoutMs: 5000,
+          }),
+        };
+      }
+      default: {
+        const err = new Error('Redis socket closed unexpectedly (ECONNRESET)');
+        err.name = 'RedisConnectionError';
+        return {
+          msg: 'Redis cache write failed',
+          attrs: errorAttrs(err, {
+            operation: 'SETEX',
+            cacheKey: `product:${productId}`,
+            code: 'ECONNRESET',
+          }),
+        };
+      }
+    }
+  }
+
+  // debug
+  switch (seq % 3) {
+    case 0:
+      return {
+        msg: 'Database query completed',
+        attrs: {
+          queryName: 'get_product_by_id',
+          durationMs: Number((1.1 + (seq % 5) * 0.4).toFixed(2)),
+          rowCount: 1,
+        },
+      };
+    case 1:
+      return {
+        msg: 'Product cache key lookup',
+        attrs: {
+          operation: 'TTL',
+          cacheKey: `product:${productId}`,
+          ttlRemainingSec: 5 + (seq % 25),
+        },
+      };
+    default:
+      return {
+        msg: 'http request completed',
+        attrs: {
+          method: 'GET',
+          path: '/healthz',
+          status: 200,
+          durationMs: Number((0.8 + (seq % 3) * 0.3).toFixed(2)),
+          clientIp: '10.244.0.1',
+          userAgent: 'kube-probe/1.31',
+        },
+      };
+  }
+}
+
+function emitSyntheticLogBurst(count, level, mode) {
+  const summary = { info: 0, warn: 0, error: 0, debug: 0 };
+  for (let i = 0; i < count; i += 1) {
+    const targetLevel = level === 'mixed' ? pickWeightedMixedLevel(i) : level;
+    const { msg, attrs } = buildSyntheticLogEntry(targetLevel, i, mode);
+    summary[targetLevel] += 1;
+    log(
+      targetLevel,
+      msg,
+      {
+        ...attrs,
+        synthetic: true,
+        burstMode: mode,
+        burstSeq: i + 1,
+      },
+      { force: true }
+    );
+  }
+  return summary;
+}
+
+let lastGenerateLogsAt = 0;
+
 function createApiApp(redis) {
   const app = express();
   app.use(express.json());
+  app.use(createAccessLogMiddleware());
 
   app.get('/healthz', async (_req, res) => {
     try {
+      await pool.query('SELECT 1');
       const hasTables = await checkTablesExist();
-      if (!hasTables || !dbHealthy) {
-        await ensureSchema();
+      if (!hasTables) {
+        dbHealthy = false;
+        return res.status(503).json({ status: 'unhealthy', error: 'Database schema not ready' });
       }
       dbHealthy = true;
       res.json({ status: 'ok', role: 'api' });
@@ -317,8 +676,8 @@ function createApiApp(redis) {
       dbHealthy = false;
       dbRecentlyUnhealthy = true;
       healthyStreak = 0;
-      log('error', 'Healthcheck failed', { 'error.message': err.message });
-      res.status(503).json({ status: 'unhealthy', error: err.message });
+      log('error', 'Healthcheck failed', errorAttrs(err));
+      res.status(503).json({ status: 'unhealthy', error: 'Service unavailable' });
     }
   });
 
@@ -332,16 +691,20 @@ function createApiApp(redis) {
     const pgStart = Date.now();
     try {
       await pool.query('SELECT 1');
-      if (!(await checkTablesExist()) || !dbHealthy) {
-        await ensureSchema();
+      const hasTables = await checkTablesExist();
+      if (!hasTables) {
+        dbHealthy = false;
+        components.postgres = { ok: false, latencyMs: Date.now() - pgStart, error: 'Database schema not ready' };
+      } else {
+        dbHealthy = true;
+        components.postgres = { ok: true, latencyMs: Date.now() - pgStart };
       }
-      dbHealthy = true;
-      components.postgres = { ok: true, latencyMs: Date.now() - pgStart };
     } catch (err) {
       dbHealthy = false;
       dbRecentlyUnhealthy = true;
       healthyStreak = 0;
-      components.postgres = { ok: false, latencyMs: Date.now() - pgStart, error: err.message };
+      log('warn', 'Deep healthcheck postgres failed', { 'error.message': err.message });
+      components.postgres = { ok: false, latencyMs: Date.now() - pgStart, error: 'Database unavailable' };
     }
 
     const redisStart = Date.now();
@@ -356,7 +719,8 @@ function createApiApp(redis) {
         latencyMs: Date.now() - redisStart,
       };
     } catch (err) {
-      components.redis = { ok: false, latencyMs: Date.now() - redisStart, error: err.message };
+      log('warn', 'Deep healthcheck redis failed', { 'error.message': err.message });
+      components.redis = { ok: false, latencyMs: Date.now() - redisStart, error: 'Cache unavailable' };
     }
 
     const ordersStart = Date.now();
@@ -364,15 +728,15 @@ function createApiApp(redis) {
       const upstream = await fetch(`${ORDERS_URL}/healthz`, {
         signal: AbortSignal.timeout(3000),
       });
-      const body = await upstream.json().catch(() => ({}));
       components.orders = {
         ok: upstream.ok,
         status: upstream.status,
         latencyMs: Date.now() - ordersStart,
-        ...(upstream.ok ? {} : { error: body.error || `HTTP ${upstream.status}` }),
+        ...(upstream.ok ? {} : { error: `Upstream HTTP ${upstream.status}` }),
       };
     } catch (err) {
-      components.orders = { ok: false, latencyMs: Date.now() - ordersStart, error: err.message };
+      log('warn', 'Deep healthcheck orders failed', { 'error.message': err.message });
+      components.orders = { ok: false, latencyMs: Date.now() - ordersStart, error: 'Orders service unavailable' };
     }
 
     const allHealthy = components.postgres.ok && components.redis.ok && components.orders.ok;
@@ -397,6 +761,11 @@ function createApiApp(redis) {
   app.get('/api/products/:id', async (req, res, next) => {
     const id = parsePositiveInt(req.params.id);
     if (!id) {
+      log('warn', 'Validation rejected', {
+        endpoint: '/api/products/:id',
+        reason: 'Invalid product id',
+        rawId: String(req.params.id || '').slice(0, 32),
+      });
       return res.status(400).json({ error: 'Invalid product id' });
     }
 
@@ -405,9 +774,15 @@ function createApiApp(redis) {
       if (redis && redis.status === 'ready') {
         const cached = await redis.get(cacheKey);
         if (cached) {
-          log('debug', 'Product cache hit', { productId: id });
+          log('info', 'Redis cache hit', { operation: 'GET', cacheKey, productId: id, hit: true });
           return res.json({ product: JSON.parse(cached), cached: true });
         }
+      } else {
+        log('debug', 'Redis cache bypassed', {
+          operation: 'GET',
+          cacheKey,
+          status: redis ? redis.status : 'uninitialized',
+        });
       }
 
       const { rows } = await apiQuery(
@@ -415,6 +790,7 @@ function createApiApp(redis) {
         [id]
       );
       if (rows.length === 0) {
+        log('warn', 'Product lookup not found', { productId: id });
         return res.status(404).json({ error: 'Product not found' });
       }
 
@@ -422,7 +798,13 @@ function createApiApp(redis) {
       if (redis && redis.status === 'ready') {
         await redis.setex(cacheKey, 30, JSON.stringify(product));
       }
-      log('debug', 'Product cache miss loaded from DB', { productId: id });
+      log('info', 'Redis cache miss', {
+        operation: 'SETEX',
+        cacheKey,
+        productId: id,
+        ttlSec: 30,
+        hit: false,
+      });
       return res.json({ product, cached: false });
     } catch (err) {
       return next(err);
@@ -432,11 +814,21 @@ function createApiApp(redis) {
   app.patch('/api/products/:id/stock', async (req, res, next) => {
     const id = parsePositiveInt(req.params.id);
     if (!id) {
+      log('warn', 'Validation rejected', {
+        endpoint: '/api/products/:id/stock',
+        reason: 'Invalid product id',
+        rawId: String(req.params.id || '').slice(0, 32),
+      });
       return res.status(400).json({ error: 'Invalid product id' });
     }
 
     const delta = parseStrictInt(req.body && req.body.delta);
     if (delta === null) {
+      log('warn', 'Validation rejected', {
+        endpoint: '/api/products/:id/stock',
+        reason: 'delta must be an integer',
+        productId: id,
+      });
       return res.status(400).json({ error: 'delta must be an integer' });
     }
 
@@ -452,8 +844,15 @@ function createApiApp(redis) {
       if (rows.length === 0) {
         const existing = await apiQuery('SELECT id, stock FROM products WHERE id = $1', [id]);
         if (existing.rows.length === 0) {
+          log('warn', 'Stock update product not found', { productId: id, delta });
           return res.status(404).json({ error: 'Product not found' });
         }
+        log('warn', 'Insufficient inventory', {
+          endpoint: '/api/products/:id/stock',
+          productId: id,
+          delta,
+          available: existing.rows[0].stock,
+        });
         return res.status(400).json({
           error: 'Resulting stock cannot be negative',
           available: existing.rows[0].stock,
@@ -471,6 +870,11 @@ function createApiApp(redis) {
   app.get('/api/recommendations/:id', async (req, res, next) => {
     const id = parsePositiveInt(req.params.id);
     if (!id) {
+      log('warn', 'Validation rejected', {
+        endpoint: '/api/recommendations/:id',
+        reason: 'Invalid product id',
+        rawId: String(req.params.id || '').slice(0, 32),
+      });
       return res.status(400).json({ error: 'Invalid product id' });
     }
 
@@ -479,7 +883,7 @@ function createApiApp(redis) {
       if (redis && redis.status === 'ready') {
         const cached = await redis.get(cacheKey);
         if (cached) {
-          log('debug', 'Recommendations cache hit', { productId: id });
+          log('info', 'Redis cache hit', { operation: 'GET', cacheKey, productId: id, hit: true });
           return res.json({
             productId: id,
             recommendations: JSON.parse(cached),
@@ -493,6 +897,7 @@ function createApiApp(redis) {
         [id]
       );
       if (targetRows.length === 0) {
+        log('warn', 'Recommendations target product not found', { productId: id });
         return res.status(404).json({ error: 'Product not found' });
       }
 
@@ -508,7 +913,14 @@ function createApiApp(redis) {
       if (redis && redis.status === 'ready') {
         await redis.setex(cacheKey, 20, JSON.stringify(recRows));
       }
-      log('debug', 'Recommendations cache miss loaded from DB', { productId: id, category });
+      log('info', 'Redis cache miss', {
+        operation: 'SETEX',
+        cacheKey,
+        productId: id,
+        category,
+        ttlSec: 20,
+        hit: false,
+      });
       return res.json({
         productId: id,
         category,
@@ -540,11 +952,21 @@ function createApiApp(redis) {
   app.post('/api/orders', async (req, res, next) => {
     const productId = parsePositiveInt(req.body && req.body.productId);
     const quantity = parsePositiveInt(req.body && req.body.quantity);
+    const paymentMethod = normalizePaymentMethod(req.body && req.body.paymentMethod);
 
     if (!productId) {
+      log('warn', 'Validation rejected', {
+        endpoint: '/api/orders',
+        reason: 'productId must be a positive integer',
+      });
       return res.status(400).json({ error: 'productId must be a positive integer' });
     }
     if (!quantity) {
+      log('warn', 'Validation rejected', {
+        endpoint: '/api/orders',
+        reason: 'quantity must be a positive integer',
+        productId,
+      });
       return res.status(400).json({ error: 'quantity must be a positive integer' });
     }
 
@@ -555,12 +977,28 @@ function createApiApp(redis) {
         body: JSON.stringify({
           productId,
           quantity,
+          paymentMethod,
           customerEmail: (req.body && req.body.customerEmail) || undefined,
         }),
       });
       const body = await upstream.json().catch(() => ({}));
       if (upstream.ok) {
         await invalidateProductCaches(redis, [productId]);
+        log('info', 'Checkout completed', {
+          orderId: body?.order?.id,
+          productId,
+          itemCount: quantity,
+          totalCents: body?.order?.total_cents,
+          paymentMethod,
+        });
+      } else {
+        log(upstream.status >= 500 ? 'error' : 'warn', 'Checkout upstream rejected', {
+          status: upstream.status,
+          productId,
+          itemCount: quantity,
+          paymentMethod,
+          reason: body?.error || 'upstream_error',
+        });
       }
       return res.status(upstream.status).json(body);
     } catch (err) {
@@ -653,27 +1091,109 @@ function createApiApp(redis) {
     return res.json({ ok: true, message: 'Request succeeded without injected failure' });
   });
 
-  app.use((req, res) => {
-    res.status(404).json({ error: 'Route not found', path: req.originalUrl });
+  app.post('/api/admin/generate-logs', (req, res) => {
+    const now = Date.now();
+    if (now - lastGenerateLogsAt < 2000) {
+      log('warn', 'Rate limit exceeded on generate-logs', {
+        endpoint: '/api/admin/generate-logs',
+        retryAfterMs: 2000 - (now - lastGenerateLogsAt),
+      });
+      return res.status(429).json({ error: 'Rate limit exceeded, retry after 2s' });
+    }
+
+    const rawLevel = req.body && req.body.level !== undefined ? String(req.body.level).trim().toLowerCase() : 'mixed';
+    if (!ALLOWED_LOG_LEVELS.has(rawLevel)) {
+      log('warn', 'Validation rejected', {
+        endpoint: '/api/admin/generate-logs',
+        reason: 'Invalid level',
+        level: rawLevel.slice(0, 32),
+      });
+      return res.status(400).json({ error: 'Invalid level; must be mixed, info, warn, error, or debug' });
+    }
+
+    let actualCount = 50;
+    const rawCount = req.body && req.body.count;
+    if (rawCount !== undefined && rawCount !== null && rawCount !== '') {
+      const parsed = Number(rawCount);
+      if (!Number.isFinite(parsed)) {
+        log('warn', 'Validation rejected', {
+          endpoint: '/api/admin/generate-logs',
+          reason: 'count must be numeric',
+        });
+        return res.status(400).json({ error: 'count must be a number between 1 and 500' });
+      }
+      actualCount = Math.min(500, Math.max(1, Math.trunc(parsed)));
+    }
+
+    const mode =
+      req.body && typeof req.body.mode === 'string' && req.body.mode.trim()
+        ? req.body.mode.trim().slice(0, 64)
+        : 'manual';
+
+    lastGenerateLogsAt = now;
+
+    const tracer = trace.getTracer('shoplite-api');
+    const payload = tracer.startActiveSpan(
+      'admin.generate_logs',
+      {
+        attributes: {
+          'shoplite.log_burst.count': actualCount,
+          'shoplite.log_burst.level': rawLevel,
+          'shoplite.log_burst.mode': mode,
+        },
+      },
+      (span) => {
+        try {
+          const summary = emitSyntheticLogBurst(actualCount, rawLevel, mode);
+          const traceId = span.spanContext().traceId;
+          span.setAttribute('shoplite.log_burst.generated', actualCount);
+          span.setAttribute('shoplite.log_burst.info', summary.info);
+          span.setAttribute('shoplite.log_burst.warn', summary.warn);
+          span.setAttribute('shoplite.log_burst.error', summary.error);
+          span.setAttribute('shoplite.log_burst.debug', summary.debug);
+          return {
+            generated: actualCount,
+            level: rawLevel,
+            traceId,
+            summary,
+          };
+        } finally {
+          span.end();
+        }
+      }
+    );
+
+    return res.json(payload);
+  });
+
+  app.use((_req, res) => {
+    res.status(404).json({ error: 'Route not found' });
   });
 
   app.use((err, req, res, _next) => {
     if (err instanceof SyntaxError && err.status === 400 && 'body' in err) {
+      log('warn', 'Validation rejected', {
+        endpoint: req.originalUrl,
+        reason: 'Invalid JSON request body',
+      });
       return res.status(400).json({ error: 'Invalid JSON request body' });
     }
     recordErrorOnSpan(err);
-    log('error', 'API request failed', {
-      'http.method': req.method,
-      'http.route': req.originalUrl,
-      'error.message': err.message,
-    });
-    return res.status(500).json({ error: err.message || 'Internal server error' });
+    log(
+      'error',
+      'API request failed',
+      errorAttrs(err, {
+        'http.method': req.method,
+        'http.route': req.originalUrl,
+      })
+    );
+    return res.status(500).json({ error: 'Internal server error' });
   });
 
   return app;
 }
 
-async function executeOrderTransaction(productId, quantity, customerEmail) {
+async function executeOrderTransaction(productId, quantity, customerEmail, paymentMethod = 'card') {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -684,14 +1204,28 @@ async function executeOrderTransaction(productId, quantity, customerEmail) {
 
     if (prodRows.length === 0) {
       await client.query('ROLLBACK');
+      log('warn', 'Order fulfillment step', {
+        step: 'product_lookup',
+        outcome: 'not_found',
+        productId,
+      });
       return { status: 404, body: { error: 'Product not found' } };
     }
 
     const product = prodRows[0];
+    log('info', 'Order fulfillment step', {
+      step: 'inventory_lock',
+      productId,
+      productName: product.name,
+      requestedQty: quantity,
+      currentStock: product.stock,
+    });
+
     if (product.stock < quantity) {
       await client.query('ROLLBACK');
-      log('warn', 'Order rejected due to insufficient stock', {
+      log('warn', 'Insufficient inventory', {
         productId,
+        productName: product.name,
         requested: quantity,
         available: product.stock,
       });
@@ -704,18 +1238,43 @@ async function executeOrderTransaction(productId, quantity, customerEmail) {
       };
     }
 
+    const settlementStartNs = process.hrtime.bigint();
+    await sleep(4 + Math.floor(Math.random() * 12));
+    const settlementLatencyMs = Number((Number(process.hrtime.bigint() - settlementStartNs) / 1e6).toFixed(2));
+    const totalCents = product.price_cents * quantity;
+
     if (Math.random() < PAYMENT_FAILURE_RATE) {
       await client.query('ROLLBACK');
       const err = new Error('payment gateway timeout');
       recordErrorOnSpan(err);
-      log('error', 'payment gateway timeout', { productId, quantity });
+      log(
+        'error',
+        'Payment settlement failed',
+        errorAttrs(err, {
+          step: 'payment_settlement',
+          productId,
+          quantity,
+          paymentMethod,
+          totalCents,
+          latencyMs: settlementLatencyMs,
+        })
+      );
       return { status: 502, body: { error: 'payment gateway timeout' } };
     }
+
+    log('info', 'Payment settlement latency', {
+      step: 'payment_settlement',
+      productId,
+      quantity,
+      paymentMethod,
+      totalCents,
+      latencyMs: settlementLatencyMs,
+      status: 'authorized',
+    });
 
     const remaining = product.stock - quantity;
     const restocked = remaining < 5;
     const finalStock = restocked ? remaining + 25 : remaining;
-    const totalCents = product.price_cents * quantity;
 
     await client.query('UPDATE products SET stock = $1 WHERE id = $2', [finalStock, productId]);
     const { rows: orderRows } = await client.query(
@@ -730,10 +1289,29 @@ async function executeOrderTransaction(productId, quantity, customerEmail) {
     log('info', 'Order created', {
       orderId: order.id,
       productId,
+      productName: product.name,
+      itemCount: quantity,
       quantity,
       totalCents,
+      paymentMethod,
+      restocked,
+      remainingStock: finalStock,
+    });
+    log('info', 'Order fulfillment step', {
+      step: 'commit_order',
+      orderId: order.id,
+      productId,
+      remainingStock: finalStock,
       restocked,
     });
+    if (restocked) {
+      log('info', 'Inventory auto-restocked', {
+        productId,
+        productName: product.name,
+        addedUnits: 25,
+        remainingStock: finalStock,
+      });
+    }
 
     return {
       status: 201,
@@ -754,6 +1332,7 @@ async function executeOrderTransaction(productId, quantity, customerEmail) {
 function createOrdersApp() {
   const app = express();
   app.use(express.json());
+  app.use(createAccessLogMiddleware());
 
   app.get('/healthz', async (_req, res) => {
     try {
@@ -771,8 +1350,8 @@ function createOrdersApp() {
       tablesReady = false;
       ordersRecentlyUnhealthy = true;
       ordersHealthyStreak = 0;
-      log('error', 'Orders healthcheck failed', { 'error.message': err.message });
-      return res.status(503).json({ status: 'unhealthy', error: err.message });
+      log('error', 'Orders healthcheck failed', errorAttrs(err));
+      return res.status(503).json({ status: 'unhealthy', error: 'Service unavailable' });
     }
   });
 
@@ -780,16 +1359,26 @@ function createOrdersApp() {
     const productId = parsePositiveInt(req.body && req.body.productId);
     const quantity = parsePositiveInt(req.body && req.body.quantity);
     const customerEmail = (req.body && req.body.customerEmail) || 'guest@shoplite.local';
+    const paymentMethod = normalizePaymentMethod(req.body && req.body.paymentMethod);
 
     if (!productId) {
+      log('warn', 'Validation rejected', {
+        endpoint: '/orders',
+        reason: 'productId must be a positive integer',
+      });
       return res.status(400).json({ error: 'productId must be a positive integer' });
     }
     if (!quantity) {
+      log('warn', 'Validation rejected', {
+        endpoint: '/orders',
+        reason: 'quantity must be a positive integer',
+        productId,
+      });
       return res.status(400).json({ error: 'quantity must be a positive integer' });
     }
 
     try {
-      const result = await executeOrderTransaction(productId, quantity, customerEmail);
+      const result = await executeOrderTransaction(productId, quantity, customerEmail, paymentMethod);
       tablesReady = true;
       return res.status(result.status).json(result.body);
     } catch (err) {
@@ -797,11 +1386,11 @@ function createOrdersApp() {
         tablesReady = false;
         ordersRecentlyUnhealthy = true;
         ordersHealthyStreak = 0;
-        log('warn', 'Orders transaction hit missing tables (42P01), waiting for schema recovery...');
+        log('warn', 'Orders transaction hit missing tables (42P01), waiting for schema recovery...', errorAttrs(err));
         try {
           const recovered = await waitForTables(12000, { throwOnTimeout: false });
           if (recovered) {
-            const retried = await executeOrderTransaction(productId, quantity, customerEmail);
+            const retried = await executeOrderTransaction(productId, quantity, customerEmail, paymentMethod);
             return res.status(retried.status).json(retried.body);
           }
         } catch (retryErr) {
@@ -879,24 +1468,65 @@ function createOrdersApp() {
     }
   });
 
-  app.use((req, res) => {
-    res.status(404).json({ error: 'Route not found', path: req.originalUrl });
+  app.use((_req, res) => {
+    res.status(404).json({ error: 'Route not found' });
   });
 
   app.use((err, req, res, _next) => {
     if (err instanceof SyntaxError && err.status === 400 && 'body' in err) {
+      log('warn', 'Validation rejected', {
+        endpoint: req.originalUrl,
+        reason: 'Invalid JSON request body',
+      });
       return res.status(400).json({ error: 'Invalid JSON request body' });
     }
     recordErrorOnSpan(err);
-    log('error', 'Orders service error', {
-      'http.method': req.method,
-      'http.route': req.originalUrl,
-      'error.message': err.message,
-    });
-    return res.status(500).json({ error: err.message || 'Internal server error' });
+    log(
+      'error',
+      'Orders service error',
+      errorAttrs(err, {
+        'http.method': req.method,
+        'http.route': req.originalUrl,
+      })
+    );
+    return res.status(500).json({ error: 'Internal server error' });
   });
 
   return app;
+}
+
+function startPeriodicTelemetry(redis) {
+  const timer = setInterval(async () => {
+    let cacheSize = 0;
+    if (redis && redis.status === 'ready') {
+      cacheSize = await redis.dbsize().catch(() => 0);
+    }
+    const dbPoolTotal = typeof pool.totalCount === 'number' ? pool.totalCount : 0;
+    const dbPoolIdle = typeof pool.idleCount === 'number' ? pool.idleCount : 0;
+    const dbPoolWaiting = typeof pool.waitingCount === 'number' ? pool.waitingCount : 0;
+    const dbPoolActive = Math.max(0, dbPoolTotal - dbPoolIdle);
+    const mem = process.memoryUsage();
+    const rssMb = Number((mem.rss / (1024 * 1024)).toFixed(1));
+    const heapUsedMb = Number((mem.heapUsed / (1024 * 1024)).toFixed(1));
+    const uptimeSec = Math.floor(process.uptime());
+
+    log('info', 'Periodic pool & cache telemetry', {
+      role: SERVICE_ROLE,
+      cacheSize,
+      dbPoolActive,
+      dbPoolTotal,
+      dbPoolIdle,
+      dbPoolWaiting,
+      uptimeSec,
+      rssMb,
+      heapUsedMb,
+    });
+  }, 30000);
+
+  if (typeof timer.unref === 'function') {
+    timer.unref();
+  }
+  return timer;
 }
 
 function startBackgroundSchemaMonitor() {
@@ -978,6 +1608,7 @@ async function start() {
   }
 
   const monitorTimer = startBackgroundSchemaMonitor();
+  const telemetryTimer = startPeriodicTelemetry(redis);
 
   const server = app.listen(PORT, '0.0.0.0', () => {
     log('info', 'ShopLite service listening', { role: SERVICE_ROLE, port: PORT });
@@ -990,6 +1621,7 @@ async function start() {
     log('info', 'Shutting down ShopLite service', { signal, role: SERVICE_ROLE });
 
     clearInterval(monitorTimer);
+    clearInterval(telemetryTimer);
     await new Promise((resolve) => server.close(resolve));
     if (redis) {
       await redis.quit().catch(() => {});
@@ -1006,7 +1638,7 @@ async function start() {
 }
 
 start().catch(async (err) => {
-  log('error', 'Fatal startup error', { role: SERVICE_ROLE, 'error.message': err.message });
+  log('error', 'Fatal startup error', errorAttrs(err, { role: SERVICE_ROLE }));
   if (typeof global.__shopliteShutdownTelemetry === 'function') {
     await global.__shopliteShutdownTelemetry();
   }

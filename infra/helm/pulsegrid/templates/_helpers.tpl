@@ -38,6 +38,14 @@ app.kubernetes.io/version: {{ .Chart.AppVersion | quote }}
 {{- end -}}
 {{- end -}}
 
-{{- define "pulsegrid.clusterRoleName" -}}
+{{- define "pulsegrid.controlPlaneClusterRoleName" -}}
+{{- printf "%s-control-plane" (include "pulsegrid.fullname" .) -}}
+{{- end -}}
+
+{{- define "pulsegrid.otelCollectorClusterRoleName" -}}
 {{- printf "%s-otel-collector" (include "pulsegrid.fullname" .) -}}
+{{- end -}}
+
+{{- define "pulsegrid.clusterRoleName" -}}
+{{- include "pulsegrid.otelCollectorClusterRoleName" . -}}
 {{- end -}}

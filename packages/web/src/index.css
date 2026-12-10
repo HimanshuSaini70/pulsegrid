@@ -1,23 +1,141 @@
 @import "tailwindcss";
 
-@theme {
+@theme inline {
   --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  --color-pg-bg: var(--pg-bg-root);
+  --color-pg-surface: var(--pg-bg-surface);
+  --color-pg-elevated: var(--pg-bg-elevated);
+  --color-pg-hover: var(--pg-bg-hover);
+  --color-pg-border: var(--pg-border);
+  --color-pg-border-strong: var(--pg-border-strong);
+  --color-pg-text: var(--pg-text);
+  --color-pg-muted: var(--pg-muted);
+  --color-pg-subtle: var(--pg-subtle);
 }
 
-:root {
+:root,
+[data-theme="dark"] {
   color-scheme: dark;
   --pg-bg-root: #09090b;
   --pg-bg-surface: #0f1117;
   --pg-bg-elevated: #141720;
+  --pg-bg-hover: rgba(255, 255, 255, 0.04);
   --pg-border: rgba(255, 255, 255, 0.08);
   --pg-border-strong: rgba(255, 255, 255, 0.14);
+  --pg-text: #f4f4f5;
+  --pg-muted: #a1a1aa;
+  --pg-subtle: #71717a;
+  --pg-grid-line: rgba(255, 255, 255, 0.03);
+  --pg-scrollbar-track: #09090b;
+  --pg-scrollbar-thumb: #27272a;
+  --pg-scrollbar-thumb-hover: #3f3f46;
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+  --pg-bg-root: #f8fafc;
+  --pg-bg-surface: #ffffff;
+  --pg-bg-elevated: #f1f5f9;
+  --pg-bg-hover: rgba(15, 23, 42, 0.04);
+  --pg-border: rgba(15, 23, 42, 0.10);
+  --pg-border-strong: rgba(15, 23, 42, 0.16);
+  --pg-text: #0f172a;
+  --pg-muted: #475569;
+  --pg-subtle: #64748b;
+  --pg-grid-line: rgba(15, 23, 42, 0.05);
+  --pg-scrollbar-track: #f1f5f9;
+  --pg-scrollbar-thumb: #cbd5e1;
+  --pg-scrollbar-thumb-hover: #94a3b8;
+
+  /* Remap neutral & inverted white/black tokens so Tailwind utilities remain crisp in light mode */
+  --color-white: #0f172a;
+  --color-black: #0f172a;
+
+  --color-zinc-50: #0f172a;
+  --color-zinc-100: #0f172a;
+  --color-zinc-200: #1e293b;
+  --color-zinc-300: #334155;
+  --color-zinc-400: #475569;
+  --color-zinc-500: #64748b;
+  --color-zinc-600: #94a3b8;
+  --color-zinc-700: #cbd5e1;
+  --color-zinc-800: #e2e8f0;
+  --color-zinc-900: #f1f5f9;
+  --color-zinc-950: #09090b;
+
+  --color-slate-100: #0f172a;
+  --color-slate-200: #1e293b;
+  --color-slate-300: #334155;
+  --color-slate-400: #475569;
+  --color-slate-500: #64748b;
+  --color-slate-600: #94a3b8;
+  --color-slate-700: #cbd5e1;
+  --color-slate-800: #e2e8f0;
+  --color-slate-900: #f1f5f9;
+
+  --color-neutral-100: #171717;
+  --color-neutral-200: #262626;
+  --color-neutral-300: #404040;
+  --color-neutral-400: #525252;
+  --color-neutral-500: #737373;
+  --color-neutral-600: #a3a3a3;
+  --color-neutral-700: #d4d4d4;
+  --color-neutral-800: #e5e5e5;
+  --color-neutral-900: #f5f5f5;
+
+  --color-gray-100: #111827;
+  --color-gray-200: #1f2937;
+  --color-gray-300: #374151;
+  --color-gray-400: #4b5563;
+  --color-gray-500: #6b7280;
+  --color-gray-600: #9ca3af;
+  --color-gray-700: #d1d5db;
+  --color-gray-800: #e5e7eb;
+  --color-gray-900: #f3f4f6;
+
+  /* Remap 300/400 pastel accent shades to high-contrast 600/700 shades for light surfaces */
+  --color-emerald-100: #064e3b;
+  --color-emerald-200: #065f46;
+  --color-emerald-300: #047857;
+  --color-emerald-400: #059669;
+
+  --color-cyan-200: #155e75;
+  --color-cyan-300: #0e7490;
+  --color-cyan-400: #0891b2;
+
+  --color-sky-300: #0369a1;
+  --color-sky-400: #0284c7;
+
+  --color-amber-200: #92400e;
+  --color-amber-300: #b45309;
+  --color-amber-400: #d97706;
+
+  --color-rose-200: #9f1239;
+  --color-rose-300: #be123c;
+  --color-rose-400: #e11d48;
+
+  --color-red-300: #b91c1c;
+  --color-red-400: #dc2626;
+
+  --color-violet-300: #6d28d9;
+  --color-violet-400: #7c3aed;
+
+  --color-blue-300: #1d4ed8;
+  --color-blue-400: #2563eb;
+
+  --color-indigo-300: #4338ca;
+  --color-indigo-400: #4f46e5;
+
+  --color-teal-300: #0f766e;
+  --color-teal-400: #0d9488;
 }
 
 html,
 body {
-  background-color: #09090b;
-  color: #f4f4f5;
+  background-color: var(--pg-bg-root);
+  color: var(--pg-text);
   font-family: var(--font-sans);
 }
 
@@ -29,19 +147,19 @@ pre,
 }
 
 .pg-surface {
-  background-color: #0f1117;
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  background-color: var(--pg-bg-surface);
+  border: 1px solid var(--pg-border);
 }
 
 .pg-surface-elevated {
-  background-color: #141720;
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  background-color: var(--pg-bg-elevated);
+  border: 1px solid var(--pg-border-strong);
 }
 
 .pg-grid-bg {
   background-image:
-    linear-gradient(to right, rgba(255, 255, 255, 0.03) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(255, 255, 255, 0.03) 1px, transparent 1px);
+    linear-gradient(to right, var(--pg-grid-line) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--pg-grid-line) 1px, transparent 1px);
   background-size: 32px 32px;
 }
 
@@ -62,14 +180,14 @@ pre,
 }
 
 ::-webkit-scrollbar-track {
-  background: #09090b;
+  background: var(--pg-scrollbar-track);
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #27272a;
+  background: var(--pg-scrollbar-thumb);
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #3f3f46;
+  background: var(--pg-scrollbar-thumb-hover);
 }

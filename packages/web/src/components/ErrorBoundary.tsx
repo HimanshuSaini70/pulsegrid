@@ -27,7 +27,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
   render() {
     if (this.state.hasError) {
       return (
-        <div className="mx-auto my-12 max-w-xl rounded-xl border border-rose-500/35 bg-[#0f1117] p-6 text-zinc-100 shadow-xl">
+        <div className="mx-auto my-12 max-w-xl rounded-xl border border-rose-500/35 bg-pg-surface p-6 text-pg-text shadow-xl">
           <div className="flex items-start gap-3">
             <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-rose-500/40 bg-rose-500/15 text-rose-400">
               <AlertTriangle className="h-5 w-5" />
@@ -37,7 +37,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
               <p className="mt-1 text-xs text-zinc-400">
                 An unexpected rendering error occurred in this view.
               </p>
-              <div className="mt-3 rounded-lg border border-white/[0.08] bg-[#09090b] p-3 font-mono text-xs text-rose-300 break-words">
+              <div className="mt-3 rounded-lg border border-pg-border bg-pg-bg p-3 font-mono text-xs text-rose-300 break-words">
                 {this.state.error?.message || 'Unknown error'}
               </div>
               <button

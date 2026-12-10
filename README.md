@@ -274,9 +274,27 @@ The OTel Collector fans out telemetry simultaneously to PulseGrid (`http://host.
 
 ---
 
+## Alerting & Multi-Channel Notifications
+
+PulseGrid includes a stateful alerting engine and multi-provider notification dispatcher with zero external dependencies required:
+
+- **Alert Rules & Hysteresis:** Create/edit custom rules with `pending -> firing -> acknowledged -> resolved` lifecycle, `forSec` fire delay and `resolveAfterSec` recovery hysteresis, live preview (`POST /api/alert-rules/preview`), incident timeline/notes/assignee, and MTTA/MTTR tracking (`GET /api/alerts/stats`).
+- **Metric & Log-Based Conditions:** Monitor `errorRate`, `p95Ms`, `cpuPercent`, `memoryPercent`, `uptimeDown`, `burnRate`, `k8sPodCrashLoop`, `k8sNodeNotReady`, `logErrorCount`, `logPatternCount` (substring or regex), `rps`, and `k8sPodRestarts`.
+- **9 Notification Providers:** Slack (Block Kit), Microsoft Teams (Adaptive Cards v1.4), Discord (Embeds), Google Chat (Cards v2), Telegram Bot API, PagerDuty Events API v2 (`trigger`/`acknowledge`/`resolve` with `dedup_key`), Opsgenie Alert API v2, Email SMTP (`nodemailer`), and HMAC-SHA256 signed Webhooks.
+- **Routing, Silences & Delivery Reliability:** Match policies by severity/service/rule with configurable `notifyOn` events and `repeatIntervalMin` reminders; create time-bounded maintenance silences (`/api/silences`); benefit from retries with exponential backoff, per-channel rate limiting (20/min), secret masking, and `${env:VAR_NAME}` substitution.
+- **Helm Secret Management:** Wire real webhook tokens securely without committing secrets using `notifications.existingSecret` or `notifications.secretEnv` plus `publicUrl` for alert deep-links.
+
+## Structured Application & Container Logs
+
+- **ShopLite Demo App Telemetry:** `shoplite-api` and `shoplite-orders` emit structured JSON stdout logs and OTLP logs (with automatic W3C `trace_id` / `span_id` correlation, access logs, business events, periodic DB/cache stats, and server-side stacktraces).
+- **Synthetic Log Bursts:** Trigger realistic log bursts via the **ShopLite Traffic Lab** UI (`Generate log burst ×100 (mixed)`, `Error log burst ×50`), `POST /api/admin/generate-logs`, or `./examples/shoplite/traffic.sh --mode logs`.
+- **Uninstrumented Container Logs:** The `otel-collector` Helm DaemonSet tails `/var/log/pods` via `filelog` (`containerLogs.includeNamespaces` + `containerLogs.excludePodGlobs` to avoid double-collecting OTLP-instrumented apps), bringing `shoplite-web` (nginx), `postgres`, `redis`, and control-plane pod logs directly into **Logs Explorer** with `CONTAINER` / `OTLP` source badges.
+
+---
+
 ## AI-Agent MCP Integration
 
-PulseGrid's MCP server (`packages/mcp-server`) exposes **15** observability, Kubernetes (`get_kubernetes_overview`), trace, log, SLO, alert, and root-cause analysis (RCA) tools over both **Streamable HTTP** (`http://localhost:4102/mcp`) and **stdio**.
+PulseGrid's MCP server (`packages/mcp-server`) exposes **22** observability, Kubernetes (`get_kubernetes_overview`), trace, log, SLO, alert, notification (`list_notification_channels`, `send_test_notification`, `create_silence`), and root-cause analysis (RCA) tools over both **Streamable HTTP** (`http://localhost:4102/mcp`) and **stdio**.
 
 Run `node cli/pulsegrid.mjs mcp-config` to print ready-to-paste configurations for:
 

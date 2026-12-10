@@ -67,16 +67,27 @@ async function probeTarget(target: BackendTarget): Promise<ExternalBackendStatus
   }
 }
 
+let backendsCheckInFlight = false;
+
 export async function checkExternalBackends(): Promise<Record<string, ExternalBackendStatus>> {
-  const targets = getTargets();
-  const results = await Promise.all(targets.map((t) => probeTarget(t)));
-  const statusMap: Record<string, ExternalBackendStatus> = {};
-  targets.forEach((t, idx) => {
-    statusMap[t.key] = results[idx];
-  });
-  store.externalBackends = statusMap;
-  store.refreshModuleStatuses();
-  return statusMap;
+  if (backendsCheckInFlight) return store.externalBackends;
+  backendsCheckInFlight = true;
+  try {
+    const targets = getTargets();
+    const results = await Promise.all(targets.map((t) => probeTarget(t)));
+    const statusMap: Record<string, ExternalBackendStatus> = {};
+    targets.forEach((t, idx) => {
+      statusMap[t.key] = results[idx];
+    });
+    store.externalBackends = statusMap;
+    store.refreshModuleStatuses();
+    return statusMap;
+  } catch (err) {
+    console.error('[PulseGrid ExternalBackends] Probe error:', err);
+    return store.externalBackends;
+  } finally {
+    backendsCheckInFlight = false;
+  }
 }
 
 export async function executePromqlQuery(query: string): Promise<{
@@ -187,4 +198,11 @@ export function startExternalBackendPoller(): void {
   backendsTimer = setInterval(() => {
     void checkExternalBackends();
   }, 20000);
+}
+
+export function stopExternalBackendPoller(): void {
+  if (backendsTimer) {
+    clearInterval(backendsTimer);
+    backendsTimer = null;
+  }
 }

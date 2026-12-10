@@ -188,7 +188,7 @@ export const McpStudioPage: React.FC = () => {
       </div>
 
       {/* Client Connection Guide */}
-      <div className="rounded-xl border border-white/[0.08] bg-[#0f1117] p-4">
+      <div className="rounded-xl border border-white/[0.08] bg-pg-surface p-4">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="text-sm font-semibold text-white">MCP Client Connection Configs</h2>
@@ -196,7 +196,7 @@ export const McpStudioPage: React.FC = () => {
               Drop-in JSON configuration for your AI coding &amp; SRE agent
             </p>
           </div>
-          <div className="flex flex-wrap gap-1 rounded-lg border border-white/[0.08] bg-[#09090b] p-1">
+          <div className="flex flex-wrap gap-1 rounded-lg border border-white/[0.08] bg-pg-bg p-1">
             {(
               [
                 { id: 'antigravity', label: 'Antigravity' },
@@ -231,7 +231,7 @@ export const McpStudioPage: React.FC = () => {
       {/* Interactive Tool Playground */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
         {/* Tool Picker */}
-        <div className="lg:col-span-5 rounded-xl border border-white/[0.08] bg-[#0f1117] p-4">
+        <div className="lg:col-span-5 rounded-xl border border-white/[0.08] bg-pg-surface p-4">
           <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-white">
             <Sparkles className="h-4 w-4 text-emerald-400" />
             <span>Select MCP Tool ({tools.length})</span>
@@ -247,7 +247,7 @@ export const McpStudioPage: React.FC = () => {
                   className={`w-full rounded-lg border p-2.5 text-left transition ${
                     active
                       ? 'border-emerald-500/40 bg-emerald-500/10'
-                      : 'border-white/[0.06] bg-[#09090b] hover:border-white/15'
+                      : 'border-white/[0.06] bg-pg-bg hover:border-white/15'
                   }`}
                 >
                   <div className="font-mono text-xs font-semibold text-emerald-300">
@@ -262,7 +262,7 @@ export const McpStudioPage: React.FC = () => {
 
         {/* JSON Args Editor + Result */}
         <div className="lg:col-span-7 flex flex-col gap-4">
-          <div className="rounded-xl border border-white/[0.08] bg-[#0f1117] p-4">
+          <div className="rounded-xl border border-white/[0.08] bg-pg-surface p-4">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <div>
                 <div className="font-mono text-sm font-bold text-white">{selectedTool}</div>
@@ -287,7 +287,7 @@ export const McpStudioPage: React.FC = () => {
               value={argsText}
               onChange={(e) => setArgsText(e.target.value)}
               spellCheck={false}
-              className="w-full rounded-lg border border-white/10 bg-[#09090b] p-3 font-mono text-xs text-cyan-200 outline-none focus:border-emerald-500/50"
+              className="w-full rounded-lg border border-white/10 bg-pg-bg p-3 font-mono text-xs text-cyan-200 outline-none focus:border-emerald-500/50"
             />
 
             {execError && (
@@ -297,7 +297,7 @@ export const McpStudioPage: React.FC = () => {
             )}
           </div>
 
-          <div className="flex-1 rounded-xl border border-white/[0.08] bg-[#0f1117] p-4">
+          <div className="flex-1 rounded-xl border border-white/[0.08] bg-pg-surface p-4">
             <div className="mb-2.5 flex items-center justify-between">
               <div className="flex items-center gap-2 text-xs font-semibold text-white">
                 <Terminal className="h-3.5 w-3.5 text-cyan-400" />
@@ -318,7 +318,7 @@ export const McpStudioPage: React.FC = () => {
                 maxHeight="max-h-[340px]"
               />
             ) : (
-              <div className="rounded-lg border border-white/[0.06] bg-[#09090b] py-12 text-center text-xs text-zinc-500">
+              <div className="rounded-lg border border-white/[0.06] bg-pg-bg py-12 text-center text-xs text-zinc-500">
                 Click <strong>Execute MCP Tool</strong> to invoke{' '}
                 <code className="text-emerald-300">{selectedTool}</code> against the live backend.
               </div>

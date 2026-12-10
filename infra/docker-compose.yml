@@ -176,8 +176,9 @@ services:
     ports:
       - "3005:3000"
     environment:
-      - GF_SECURITY_ADMIN_USER=admin
-      - GF_SECURITY_ADMIN_PASSWORD=pulsegrid
+      - GF_SECURITY_ADMIN_USER=${GRAFANA_ADMIN_USER:-admin}
+      # Dev-only fallback; set GRAFANA_ADMIN_PASSWORD in .env for non-local use
+      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD:-pulsegrid-dev-only}
       - GF_FEATURE_TOGGLES_ENABLE=traceqlEditor
       - GF_USERS_ALLOW_SIGN_UP=false
     volumes:
@@ -199,7 +200,8 @@ services:
       - "9000:9000"
     environment:
       - CLICKHOUSE_DB=pulsegrid
-      - CLICKHOUSE_USER=default
+      - CLICKHOUSE_USER=${CLICKHOUSE_USER:-default}
+      - CLICKHOUSE_PASSWORD=${CLICKHOUSE_PASSWORD:-}
       - CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT=1
     volumes:
       - clickhouse_data:/var/lib/clickhouse

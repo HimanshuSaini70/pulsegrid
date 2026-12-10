@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Activity, Database, Globe, Layers, Server, Zap } from 'lucide-react';
+import { useChartTheme } from '../theme/useChartTheme';
 import type { ServiceStats, TopologyEdge, TopologyNode } from '../types';
 import { fmt } from '../utils/format';
 import { Badge } from './Badge';
@@ -59,12 +60,6 @@ function getNodeIcon(node: UnifiedNode) {
   return Server;
 }
 
-function statusStroke(status: string, errorRate: number): string {
-  if (status === 'critical' || errorRate >= 5) return '#f43f5e';
-  if (status === 'degraded' || errorRate >= 1.5) return '#f59e0b';
-  return '#10b981';
-}
-
 function computeLayout(
   nodeList: UnifiedNode[],
   edgeList: TopologyEdge[]
@@ -73,7 +68,6 @@ function computeLayout(
     return { coords: {}, height: 320 };
   }
 
-  // Assign topological column layers: gateways -> 0, services -> 1..2, caches/dbs -> last
   const inDegree = new Map<string, number>();
   const adj = new Map<string, string[]>();
   for (const n of nodeList) {
@@ -100,7 +94,6 @@ function computeLayout(
     }
   }
 
-  // Push downstream services one column right if their upstream is already in col >= 1
   for (let pass = 0; pass < 3; pass++) {
     for (const e of edgeList) {
       const targetNode = nodeList.find((n) => n.id === e.target);
@@ -113,7 +106,6 @@ function computeLayout(
     }
   }
 
-  // Normalize non-empty columns to compact indices 0..K-1
   const usedCols = Array.from(new Set(colMap.values())).sort((a, b) => a - b);
   const colToIdx = new Map(usedCols.map((c, idx) => [c, idx]));
 
@@ -150,10 +142,22 @@ export const ServiceMap: React.FC<ServiceMapProps> = ({
   onSelectService,
   selectedService,
 }) => {
+  const chartTheme = useChartTheme();
   const [hoveredNode, setHoveredNode] = useState<string | null>(null);
   const [internalSelected, setInternalSelected] = useState<string | null>(null);
 
   const activeSelection = selectedService !== undefined ? selectedService : internalSelected;
+
+  const healthyColor = chartTheme.series[0];
+  const selectedColor = chartTheme.series[1];
+  const warnColor = chartTheme.series[2];
+  const critColor = chartTheme.series[3];
+
+  const statusStroke = (status: string, errorRate: number): string => {
+    if (status === 'critical' || errorRate >= 5) return critColor;
+    if (status === 'degraded' || errorRate >= 1.5) return warnColor;
+    return healthyColor;
+  };
 
   const resolvedNodes = useMemo<UnifiedNode[]>(() => {
     const map = new Map<string, UnifiedNode>();
@@ -183,7 +187,6 @@ export const ServiceMap: React.FC<ServiceMapProps> = ({
       }
     }
 
-    // Ensure any edge endpoints are represented
     for (const e of edges ?? []) {
       for (const id of [e.source, e.target]) {
         if (!map.has(id)) {
@@ -226,7 +229,7 @@ export const ServiceMap: React.FC<ServiceMapProps> = ({
 
   if (resolvedNodes.length === 0) {
     return (
-      <div className="rounded-lg border border-white/[0.08] bg-[#09090b] p-8 text-center text-xs text-zinc-500">
+      <div className="rounded-lg border border-pg-border bg-pg-bg p-8 text-center text-xs text-pg-subtle">
         No active service topology detected yet. Enable Demo Workload or send OTLP traces to{' '}
         <code className="text-cyan-300">POST /v1/traces</code>.
       </div>
@@ -235,7 +238,7 @@ export const ServiceMap: React.FC<ServiceMapProps> = ({
 
   return (
     <div className="flex flex-col gap-3">
-      <div className="relative w-full overflow-x-auto rounded-lg border border-white/[0.08] bg-[#09090b] p-2">
+      <div className="relative w-full overflow-x-auto rounded-lg border border-pg-border bg-pg-bg p-2">
         <svg
           viewBox={`0 0 920 ${height}`}
           className="h-[310px] w-full min-w-[740px] select-none"
@@ -247,7 +250,7 @@ export const ServiceMap: React.FC<ServiceMapProps> = ({
               <path
                 d="M 24 0 L 0 0 0 24"
                 fill="none"
-                stroke="rgba(255,255,255,0.035)"
+                stroke={chartTheme.grid}
                 strokeWidth="1"
               />
             </pattern>
@@ -259,7 +262,7 @@ export const ServiceMap: React.FC<ServiceMapProps> = ({
               refY="4"
               orient="auto"
             >
-              <path d="M0,1 L7,4 L0,7 Z" fill="#10b981" />
+              <path d="M0,1 L7,4 L0,7 Z" fill={healthyColor} />
             </marker>
             <marker
               id="arrow-degraded"
@@ -269,7 +272,7 @@ export const ServiceMap: React.FC<ServiceMapProps> = ({
               refY="4"
               orient="auto"
             >
-              <path d="M0,1 L7,4 L0,7 Z" fill="#f59e0b" />
+              <path d="M0,1 L7,4 L0,7 Z" fill={warnColor} />
             </marker>
             <marker
               id="arrow-critical"
@@ -279,7 +282,7 @@ export const ServiceMap: React.FC<ServiceMapProps> = ({
               refY="4"
               orient="auto"
             >
-              <path d="M0,1 L7,4 L0,7 Z" fill="#f43f5e" />
+              <path d="M0,1 L7,4 L0,7 Z" fill={critColor} />
             </marker>
           </defs>
 
@@ -300,12 +303,12 @@ export const ServiceMap: React.FC<ServiceMapProps> = ({
               !isCrit &&
               (targetSvc?.status === 'degraded' || srcSvc?.status === 'degraded' || edgeErr >= 1.5);
 
-            const stroke = isCrit ? '#f43f5e' : isWarn ? '#f59e0b' : '#10b981';
+            const stroke = isCrit ? critColor : isWarn ? warnColor : healthyColor;
             const markerId = isCrit
               ? 'url(#arrow-critical)'
               : isWarn
-              ? 'url(#arrow-degraded)'
-              : 'url(#arrow-healthy)';
+                ? 'url(#arrow-degraded)'
+                : 'url(#arrow-healthy)';
 
             const x1 = src.x + 86;
             const y1 = src.y;
@@ -349,14 +352,14 @@ export const ServiceMap: React.FC<ServiceMapProps> = ({
                     width="84"
                     height="20"
                     rx="4"
-                    fill="#0f1117"
-                    stroke="rgba(255,255,255,0.1)"
+                    fill={chartTheme.surfaceBg}
+                    stroke={chartTheme.tooltipBorder}
                     strokeWidth="1"
                   />
                   <text
                     textAnchor="middle"
                     y="3"
-                    fill={isCrit ? '#fda4af' : isWarn ? '#fcd34d' : '#a1a1aa'}
+                    fill={isCrit ? critColor : isWarn ? warnColor : chartTheme.mutedText}
                     fontSize="9.5"
                     fontFamily="JetBrains Mono, monospace"
                   >
@@ -388,21 +391,21 @@ export const ServiceMap: React.FC<ServiceMapProps> = ({
                   width="172"
                   height="68"
                   rx="8"
-                  fill={isSelected ? '#161b26' : '#0f1117'}
-                  stroke={isSelected ? '#22d3ee' : stroke}
+                  fill={isSelected ? chartTheme.elevatedBg : chartTheme.surfaceBg}
+                  stroke={isSelected ? selectedColor : stroke}
                   strokeWidth={isSelected ? 2 : 1.25}
                   strokeOpacity={isSelected ? 1 : 0.75}
                 />
                 <circle cx="14" cy="17" r="4" fill={stroke} />
                 <foreignObject x="22" y="8" width="18" height="18">
-                  <div className="flex h-full w-full items-center justify-center text-zinc-400">
+                  <div className="flex h-full w-full items-center justify-center text-pg-muted">
                     <Icon className="h-3.5 w-3.5" />
                   </div>
                 </foreignObject>
                 <text
                   x="42"
                   y="20"
-                  fill="#f4f4f5"
+                  fill={chartTheme.text}
                   fontSize="11"
                   fontWeight="600"
                   fontFamily="Inter, sans-serif"
@@ -412,7 +415,7 @@ export const ServiceMap: React.FC<ServiceMapProps> = ({
                 <text
                   x="12"
                   y="36"
-                  fill="#71717a"
+                  fill={chartTheme.axis}
                   fontSize="9.5"
                   fontFamily="Inter, sans-serif"
                 >
@@ -421,7 +424,7 @@ export const ServiceMap: React.FC<ServiceMapProps> = ({
                 <text
                   x="12"
                   y="54"
-                  fill="#e4e4e7"
+                  fill={chartTheme.text}
                   fontSize="9.5"
                   fontFamily="JetBrains Mono, monospace"
                 >
@@ -431,7 +434,7 @@ export const ServiceMap: React.FC<ServiceMapProps> = ({
                   x="160"
                   y="54"
                   textAnchor="end"
-                  fill={svc.errorRate >= 1.5 ? '#fda4af' : '#34d399'}
+                  fill={svc.errorRate >= 1.5 ? critColor : healthyColor}
                   fontSize="9.5"
                   fontFamily="JetBrains Mono, monospace"
                 >
@@ -445,18 +448,19 @@ export const ServiceMap: React.FC<ServiceMapProps> = ({
 
       {/* Selected service quick bar */}
       {inspectedService && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-cyan-500/25 bg-[#0f1117] px-4 py-2.5 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-cyan-500/25 bg-pg-surface px-4 py-2.5 text-xs">
           <div className="flex items-center gap-3">
             <Activity className="h-4 w-4 text-cyan-400" />
-            <span className="font-mono font-semibold text-zinc-100">{inspectedService.label}</span>
+            <span className="font-mono font-semibold text-pg-text">{inspectedService.label}</span>
             <Badge
               status={inspectedService.status}
               pulse={inspectedService.status !== 'healthy'}
             />
           </div>
-          <div className="flex flex-wrap items-center gap-5 font-mono text-zinc-300 tabular-nums">
+          <div className="flex flex-wrap items-center gap-5 font-mono text-pg-muted tabular-nums">
             <span>
-              Throughput: <strong className="text-white">{fmt(inspectedService.rps, 2)} req/s</strong>
+              Throughput:{' '}
+              <strong className="text-pg-text">{fmt(inspectedService.rps, 2)} req/s</strong>
             </span>
             <span>
               Error Rate:{' '}

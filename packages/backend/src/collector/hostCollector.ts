@@ -13,6 +13,8 @@ interface CpuTimesSnapshot {
 
 let prevCpu: CpuTimesSnapshot | null = null;
 let tickCounter = 0;
+let hostCollectInFlight = false;
+const EXEC_MAX_BUFFER = 4 * 1024 * 1024;
 
 function sampleCpuTimes(): CpuTimesSnapshot {
   const cpus = os.cpus();
@@ -52,7 +54,11 @@ function computeCpuPercent(): number {
 
 async function getRootDiskPercent(): Promise<number> {
   try {
-    const { stdout } = await execFileAsync('df', ['-k', '/'], { timeout: 2000 });
+    const { stdout } = await execFileAsync('df', ['-k', '/'], {
+      timeout: 2000,
+      maxBuffer: EXEC_MAX_BUFFER,
+      killSignal: 'SIGKILL',
+    });
     const lines = stdout.trim().split('\n');
     if (lines.length >= 2) {
       const parts = lines[1].trim().split(/\s+/);
@@ -73,6 +79,8 @@ async function collectLiveDockerContainers(): Promise<void> {
   try {
     const { stdout } = await execFileAsync('docker', ['ps', '--format', '{{json .}}'], {
       timeout: 2000,
+      maxBuffer: EXEC_MAX_BUFFER,
+      killSignal: 'SIGKILL',
     });
     const lines = stdout
       .split('\n')
@@ -101,15 +109,16 @@ async function collectLiveDockerContainers(): Promise<void> {
           region: 'local-docker',
           status: isUp ? 'healthy' : 'warning',
           isLiveHost: true,
-          cpuPercent: Number((1.5 + Math.random() * 4).toFixed(1)),
-          memoryPercent: Number((12 + Math.random() * 18).toFixed(1)),
-          diskPercent: 18.0,
-          networkMbps: Number((2 + Math.random() * 10).toFixed(1)),
-          uptimeSec: 3600,
+          cpuPercent: 0,
+          memoryPercent: 0,
+          diskPercent: 0,
+          networkMbps: 0,
+          uptimeSec: 0,
           labels: {
             source: 'live-docker',
             image: container.Image || 'unknown',
             state: container.State || 'running',
+            metricsUnavailable: 'true',
           },
           metrics: {
             statusText: container.Status || 'Up',
@@ -135,6 +144,9 @@ async function collectLiveDockerContainers(): Promise<void> {
 }
 
 export async function collectHostTelemetry(): Promise<void> {
+  if (hostCollectInFlight) return;
+  hostCollectInFlight = true;
+  try {
   tickCounter += 1;
   const cpuPercent = computeCpuPercent();
   const totalMem = os.totalmem();
@@ -219,6 +231,11 @@ export async function collectHostTelemetry(): Promise<void> {
       },
     });
   }
+  } catch (err) {
+    console.error('[PulseGrid HostCollector] Tick error:', err);
+  } finally {
+    hostCollectInFlight = false;
+  }
 }
 
 let hostTimer: NodeJS.Timeout | null = null;
@@ -230,4 +247,11 @@ export function startHostCollector(): void {
   hostTimer = setInterval(() => {
     void collectHostTelemetry();
   }, 5000);
+}
+
+export function stopHostCollector(): void {
+  if (hostTimer) {
+    clearInterval(hostTimer);
+    hostTimer = null;
+  }
 }

@@ -1,6 +1,13 @@
 import crypto from 'node:crypto';
+import { recordRequest } from '../engine/sloRecorder.js';
 import { store } from '../store.js';
 import { LogSeverity, SpanKind, SpanRecord, TraceRecord } from '../types.js';
+
+export const MAX_SPANS_PER_TRACE = 500;
+export const MAX_LOG_MESSAGE_CHARS = 8192;
+export const MAX_ATTRS_PER_RECORD = 64;
+const MAX_EPOCH_MS = 8.64e15;
+const FORBIDDEN_ATTR_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
 interface OtlpAnyValue {
   stringValue?: string;
@@ -28,13 +35,38 @@ function decodeOtlpValue(val?: OtlpAnyValue): string | number | boolean {
   return JSON.stringify(val);
 }
 
-function attrsToRecord(attrs?: OtlpKeyValue[]): Record<string, string | number | boolean> {
+export function attrsToRecord(attrs?: OtlpKeyValue[]): Record<string, string | number | boolean> {
   const out: Record<string, string | number | boolean> = {};
   if (!Array.isArray(attrs)) return out;
+  let count = 0;
   for (const item of attrs) {
-    if (item && item.key) {
-      out[item.key] = decodeOtlpValue(item.value);
+    if (count >= MAX_ATTRS_PER_RECORD) break;
+    if (!item || typeof item.key !== 'string' || !item.key || FORBIDDEN_ATTR_KEYS.has(item.key)) {
+      continue;
     }
+    out[item.key] = decodeOtlpValue(item.value);
+    count += 1;
+  }
+  return out;
+}
+
+function mergeCappedAttrs(
+  base: Record<string, string | number | boolean>,
+  extra: Record<string, string | number | boolean>
+): Record<string, string | number | boolean> {
+  const out: Record<string, string | number | boolean> = {};
+  let count = 0;
+  for (const [k, v] of Object.entries(extra)) {
+    if (count >= MAX_ATTRS_PER_RECORD) break;
+    if (FORBIDDEN_ATTR_KEYS.has(k)) continue;
+    out[k] = v;
+    count += 1;
+  }
+  for (const [k, v] of Object.entries(base)) {
+    if (count >= MAX_ATTRS_PER_RECORD) break;
+    if (FORBIDDEN_ATTR_KEYS.has(k) || Object.prototype.hasOwnProperty.call(out, k)) continue;
+    out[k] = v;
+    count += 1;
   }
   return out;
 }
@@ -79,15 +111,25 @@ function normalizeOptionalOtlpId(raw?: string, expectedBytes = 8): string | unde
   return hex;
 }
 
-function nanoToMs(nano?: string | number): number {
+export function nanoToMs(nano?: string | number): number {
   if (nano === undefined || nano === null || nano === '') return Date.now();
+  let ms: number;
   try {
-    const n = typeof nano === 'string' ? BigInt(nano) : BigInt(Math.trunc(nano));
-    return Number(n / 1_000_000n) + Number(n % 1_000_000n) / 1_000_000;
+    const n = typeof nano === 'string' ? BigInt(nano.trim()) : BigInt(Math.trunc(nano));
+    ms = Number(n / 1_000_000n) + Number(n % 1_000_000n) / 1_000_000;
   } catch {
     const num = Number(nano);
-    return Number.isFinite(num) ? num / 1_000_000 : Date.now();
+    ms = Number.isFinite(num) ? num / 1_000_000 : Date.now();
   }
+  if (!Number.isFinite(ms) || ms < 0 || ms > MAX_EPOCH_MS) {
+    return Date.now();
+  }
+  return ms;
+}
+
+function safeIsoTimestamp(tsMs: number): string {
+  const safe = Number.isFinite(tsMs) && tsMs >= 0 && tsMs <= MAX_EPOCH_MS ? tsMs : Date.now();
+  return new Date(safe).toISOString();
 }
 
 function mapSpanKind(kind: unknown, tags: Record<string, string | number | boolean>): SpanKind {
@@ -145,6 +187,7 @@ export function ingestOtlpTraces(body: unknown): { partialSuccess: Record<string
   >();
 
   let ingested = 0;
+  const servicesWithServerSpans = new Set<string>();
 
   for (const rs of resourceSpans) {
     const resAttrs = attrsToRecord(rs.resource?.attributes);
@@ -160,7 +203,7 @@ export function ingestOtlpTraces(body: unknown): { partialSuccess: Record<string
         const startMs = nanoToMs(s.startTimeUnixNano);
         const endMs = Math.max(startMs, nanoToMs(s.endTimeUnixNano ?? s.startTimeUnixNano));
         const durationMs = Math.max(1, Math.round(endMs - startMs));
-        const spanAttrs = { ...resAttrs, ...attrsToRecord(s.attributes) };
+        const spanAttrs = mergeCappedAttrs(resAttrs, attrsToRecord(s.attributes));
 
         const statusCode = s.status?.code;
         const isError =
@@ -186,6 +229,9 @@ export function ingestOtlpTraces(body: unknown): { partialSuccess: Record<string
           grouped.set(traceId, { spans: [] });
         }
         grouped.get(traceId)!.spans.push({ span: spanRecord, startMs, endMs });
+        if (spanRecord.kind === 'server') {
+          servicesWithServerSpans.add(spanRecord.service);
+        }
         ingested += 1;
       }
     }
@@ -210,9 +256,18 @@ export function ingestOtlpTraces(body: unknown): { partialSuccess: Record<string
       spanMap.set(item.span.spanId, item);
     }
 
-    const allItems = Array.from(spanMap.values());
-    const minStartMs = Math.min(...allItems.map((b) => b.startMs));
-    const maxEndMs = Math.max(...allItems.map((b) => b.endMs));
+    const allItems = Array.from(spanMap.values())
+      .sort((a, b) => a.startMs - b.startMs)
+      .slice(0, MAX_SPANS_PER_TRACE);
+
+    let minStartMs = Infinity;
+    let maxEndMs = -Infinity;
+    for (const item of allItems) {
+      if (item.startMs < minStartMs) minStartMs = item.startMs;
+      if (item.endMs > maxEndMs) maxEndMs = item.endMs;
+    }
+    if (!Number.isFinite(minStartMs)) minStartMs = Date.now();
+    if (!Number.isFinite(maxEndMs) || maxEndMs < minStartMs) maxEndMs = minStartMs;
 
     const spans: SpanRecord[] = allItems
       .map((b) => ({
@@ -232,6 +287,29 @@ export function ingestOtlpTraces(body: unknown): { partialSuccess: Record<string
     const spanCount = spans.length;
     const hasError = spans.some((sp) => sp.status === 'error');
     const services = Array.from(new Set(spans.map((sp) => sp.service)));
+
+    const newSpanIds = new Set(bundle.spans.map((b) => b.span.spanId));
+    for (const item of bundle.spans) {
+      if (item.span.kind === 'server') {
+        recordRequest(
+          item.span.service,
+          item.span.durationMs,
+          item.span.status === 'error',
+          item.startMs
+        );
+      }
+    }
+    if (!servicesWithServerSpans.has(rootSpan.service) && newSpanIds.has(rootSpan.spanId)) {
+      const rootItem = bundle.spans.find((b) => b.span.spanId === rootSpan.spanId);
+      if (rootItem) {
+        recordRequest(
+          rootSpan.service,
+          rootSpan.durationMs,
+          rootSpan.status === 'error',
+          rootItem.startMs
+        );
+      }
+    }
 
     if (existing) {
       existing.rootService = rootSpan.service;
@@ -263,19 +341,89 @@ export function ingestOtlpTraces(body: unknown): { partialSuccess: Record<string
   return { partialSuccess: {}, ingested };
 }
 
-function mapLogSeverity(severityText?: string, severityNumber?: number): LogSeverity {
-  const txt = (severityText || '').toUpperCase();
-  if (txt.includes('ERR') || txt.includes('FATAL') || txt.includes('CRIT')) return 'ERROR';
+export function deriveDeploymentFromPod(podName: unknown): string {
+  if (typeof podName !== 'string') return '';
+  const trimmed = podName.trim();
+  if (!trimmed) return '';
+
+  // Kubernetes Deployment pod: <deploy>-<rs-hash>-<pod-hash>
+  const deployMatch = trimmed.match(/^(.+)-[a-z0-9]{5,10}-[a-z0-9]{4,6}$/i);
+  if (deployMatch && deployMatch[1]) {
+    return deployMatch[1];
+  }
+
+  // Kubernetes StatefulSet pod: <sts>-<ordinal>
+  const stsMatch = trimmed.match(/^(.+)-(\d+)$/);
+  if (stsMatch && stsMatch[1]) {
+    return stsMatch[1];
+  }
+
+  // Kubernetes DaemonSet/Job pod: <name>-<5-char-alnum-with-digit>
+  const dsMatch = trimmed.match(/^(.+)-(?=[a-z0-9]*\d)[a-z0-9]{5}$/i);
+  if (dsMatch && dsMatch[1]) {
+    return dsMatch[1];
+  }
+
+  return trimmed;
+}
+
+function classifySeverityToken(raw?: string): LogSeverity | null {
+  if (!raw) return null;
+  const txt = raw.trim().toUpperCase();
+  if (!txt) return null;
+  if (
+    txt.includes('ERR') ||
+    txt.includes('FATAL') ||
+    txt.includes('CRIT') ||
+    txt.includes('PANIC') ||
+    txt.includes('EMERG') ||
+    txt.includes('ALERT')
+  ) {
+    return 'ERROR';
+  }
   if (txt.includes('WARN')) return 'WARN';
   if (txt.includes('DEBUG') || txt.includes('TRACE')) return 'DEBUG';
   if (txt.includes('INFO')) return 'INFO';
+  return null;
+}
 
-  if (typeof severityNumber === 'number') {
+function mapLogSeverity(
+  severityText?: string,
+  severityNumber?: number,
+  parsedLevel?: string,
+  messageText?: string
+): LogSeverity {
+  const fromSevText = classifySeverityToken(severityText);
+  if (fromSevText && fromSevText !== 'INFO') return fromSevText;
+
+  const fromParsed = classifySeverityToken(parsedLevel);
+  if (fromParsed) return fromParsed;
+
+  if (fromSevText) return fromSevText;
+
+  if (typeof severityNumber === 'number' && severityNumber >= 1) {
     if (severityNumber >= 17) return 'ERROR';
     if (severityNumber >= 13) return 'WARN';
     if (severityNumber >= 9) return 'INFO';
     return 'DEBUG';
   }
+
+  if (messageText) {
+    if (
+      /\[(?:error|crit|alert|emerg)\]|\b(?:FATAL|CRITICAL|PANIC|ERROR)\b|(?:^|\s)(?:ERROR|FATAL|PANIC):/i.test(
+        messageText
+      )
+    ) {
+      return 'ERROR';
+    }
+    if (/\[warn(?:ing)?\]|\b(?:WARN|WARNING)\b|(?:^|\s)WARN:/i.test(messageText)) {
+      return 'WARN';
+    }
+    if (/\[(?:debug|trace)\]|\b(?:DEBUG|TRACE)\b/i.test(messageText)) {
+      return 'DEBUG';
+    }
+  }
+
   return 'INFO';
 }
 
@@ -309,22 +457,82 @@ export function ingestOtlpLogs(body: unknown): { partialSuccess: Record<string, 
       for (const rec of records) {
         const tsMs = nanoToMs(rec.timeUnixNano);
         const recAttrs = attrsToRecord(rec.attributes);
-        const service = String(resAttrs['service.name'] || recAttrs['service.name'] || 'otlp-service');
-        const host = String(resAttrs['host.name'] || recAttrs['host.name'] || 'otlp-host');
-        const attrs = { ...resAttrs, ...recAttrs, 'service.name': service };
-        const traceId = normalizeOptionalOtlpId(rec.traceId, 16);
-        const spanId = normalizeOptionalOtlpId(rec.spanId, 8);
+        const service = String(
+          resAttrs['service.name'] ||
+            recAttrs['service.name'] ||
+            resAttrs['k8s.deployment.name'] ||
+            recAttrs['k8s.deployment.name'] ||
+            resAttrs['k8s.statefulset.name'] ||
+            recAttrs['k8s.statefulset.name'] ||
+            resAttrs['k8s.daemonset.name'] ||
+            recAttrs['k8s.daemonset.name'] ||
+            resAttrs['k8s.container.name'] ||
+            recAttrs['k8s.container.name'] ||
+            deriveDeploymentFromPod(resAttrs['k8s.pod.name'] ?? recAttrs['k8s.pod.name']) ||
+            'otlp-service'
+        );
+        const host = String(
+          resAttrs['host.name'] ||
+            recAttrs['host.name'] ||
+            resAttrs['k8s.pod.name'] ||
+            recAttrs['k8s.pod.name'] ||
+            'otlp-host'
+        );
+        const source =
+          resAttrs['log.file.path'] || recAttrs['log.file.path'] ? 'container' : 'otlp';
+
+        const rawDecoded = decodeOtlpValue(rec.body);
+        const rawText = String(rawDecoded || '');
+        let rawMessage = rawText || '(empty log record)';
+        let parsedLevel: string | undefined;
+        let jsonTraceId: string | undefined;
+        let jsonSpanId: string | undefined;
+
+        const trimmedJson = rawText.trim();
+        if (trimmedJson.startsWith('{') && trimmedJson.endsWith('}')) {
+          try {
+            const parsed = JSON.parse(trimmedJson) as Record<string, unknown>;
+            if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+              const lvl = parsed.level ?? parsed.severity ?? parsed.lvl;
+              if (typeof lvl === 'string' && lvl.trim()) {
+                parsedLevel = lvl.trim();
+              }
+              const msg = parsed.msg ?? parsed.message ?? parsed.log;
+              if (typeof msg === 'string' && msg.trim()) {
+                rawMessage = msg.trim();
+              }
+              const tid = parsed.trace_id ?? parsed.traceId;
+              if (typeof tid === 'string' && tid.trim()) {
+                jsonTraceId = normalizeOptionalOtlpId(tid, 16);
+              }
+              const sid = parsed.span_id ?? parsed.spanId;
+              if (typeof sid === 'string' && sid.trim()) {
+                jsonSpanId = normalizeOptionalOtlpId(sid, 8);
+              }
+            }
+          } catch {
+            // Not valid JSON; keep rawText
+          }
+        }
+
+        const attrs = mergeCappedAttrs(resAttrs, { ...recAttrs, 'service.name': service });
+        const traceId = normalizeOptionalOtlpId(rec.traceId, 16) ?? jsonTraceId;
+        const spanId = normalizeOptionalOtlpId(rec.spanId, 8) ?? jsonSpanId;
+        const message =
+          rawMessage.length > MAX_LOG_MESSAGE_CHARS
+            ? rawMessage.slice(0, MAX_LOG_MESSAGE_CHARS)
+            : rawMessage;
 
         store.addLog({
-          id: `otlp-log-${tsMs}-${crypto.randomBytes(4).toString('hex')}`,
-          timestamp: new Date(tsMs).toISOString(),
-          severity: mapLogSeverity(rec.severityText, rec.severityNumber),
+          id: `otlp-log-${Math.trunc(tsMs)}-${crypto.randomBytes(4).toString('hex')}`,
+          timestamp: safeIsoTimestamp(tsMs),
+          severity: mapLogSeverity(rec.severityText, rec.severityNumber, parsedLevel, rawMessage),
           service,
           host,
           ...(traceId ? { traceId } : {}),
           ...(spanId ? { spanId } : {}),
-          message: String(decodeOtlpValue(rec.body) || '(empty log record)'),
-          source: 'otlp',
+          message,
+          source,
           attributes: attrs,
         });
         ingested += 1;
@@ -335,6 +543,11 @@ export function ingestOtlpLogs(body: unknown): { partialSuccess: Record<string, 
   return { partialSuccess: {}, ingested };
 }
 
+/**
+ * OTLP /v1/metrics ingestion validates and counts incoming metric data points.
+ * Note: PulseGrid metric charts and service RED metrics are driven by Prometheus
+ * PromQL queries, the Kubernetes Collector, and OTLP trace span aggregation.
+ */
 export function ingestOtlpMetrics(body: unknown): { partialSuccess: Record<string, never>; ingested: number } {
   const payload = (body ?? {}) as {
     resourceMetrics?: Array<{
@@ -352,6 +565,7 @@ export function ingestOtlpMetrics(body: unknown): { partialSuccess: Record<strin
 
   const resourceMetrics = Array.isArray(payload.resourceMetrics) ? payload.resourceMetrics : [];
   let ingested = 0;
+  const servicesWithServerSpans = new Set<string>();
 
   for (const rm of resourceMetrics) {
     const scopeMetrics = Array.isArray(rm.scopeMetrics) ? rm.scopeMetrics : [];

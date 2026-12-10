@@ -46,7 +46,7 @@ metadata:
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
-  name: {{ include "pulsegrid.clusterRoleName" . }}
+  name: {{ include "pulsegrid.otelCollectorClusterRoleName" . }}
 subjects:
   - kind: ServiceAccount
     name: {{ include "pulsegrid.otelCollectorServiceAccountName" . }}
@@ -87,7 +87,11 @@ data:
         collection_interval: 30s
         auth_type: serviceAccount
         endpoint: "https://${env:K8S_NODE_IP}:10250"
+        {{- if .Values.otelCollector.kubelet.insecureSkipVerify }}
         insecure_skip_verify: true
+        {{- else }}
+        ca_file: {{ .Values.otelCollector.kubelet.caFile | default "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt" | quote }}
+        {{- end }}
       {{- end }}
       {{- if $includeContainerLogs }}
       filelog:
@@ -98,8 +102,19 @@ data:
         {{- end }}
         {{- else }}
           - "/var/log/pods/*/*/*.log"
+        {{- end }}
+        {{- if or (not .Values.otelCollector.containerLogs.includeNamespaces) .Values.otelCollector.containerLogs.excludePodGlobs }}
         exclude:
+        {{- if not .Values.otelCollector.containerLogs.includeNamespaces }}
           - "/var/log/pods/kube-system_*/*/*.log"
+        {{- end }}
+        {{- range .Values.otelCollector.containerLogs.excludePodGlobs }}
+          {{- if hasPrefix "/" . }}
+          - {{ . | quote }}
+          {{- else }}
+          - {{ printf "/var/log/pods/%s/*/*.log" . | quote }}
+          {{- end }}
+        {{- end }}
         {{- end }}
         start_at: end
         include_file_path: true
@@ -154,7 +169,10 @@ data:
       otlp/gateway:
         endpoint: {{ .Values.otelCollector.gateway.endpoint | quote }}
         tls:
-          insecure: true
+          insecure: {{ .Values.otelCollector.gateway.tlsInsecure | default false }}
+          {{- if and (not .Values.otelCollector.gateway.tlsInsecure) .Values.otelCollector.gateway.caFile }}
+          ca_file: {{ .Values.otelCollector.gateway.caFile | quote }}
+          {{- end }}
       {{- end }}
       {{- if and (not .Values.controlPlane.enabled) (not .Values.otelCollector.gateway.endpoint) }}
       debug: {}
@@ -213,6 +231,9 @@ spec:
         app.kubernetes.io/component: otel-collector
     spec:
       serviceAccountName: {{ include "pulsegrid.otelCollectorServiceAccountName" . }}
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
@@ -221,10 +242,16 @@ spec:
         - name: otel-collector
           image: "{{ .Values.otelCollector.image.repository }}:{{ .Values.otelCollector.image.tag }}"
           imagePullPolicy: {{ .Values.otelCollector.image.pullPolicy }}
-          {{- if $includeContainerLogs }}
           securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+            {{- if $includeContainerLogs }}
             runAsUser: 0
-          {{- end }}
+            {{- else }}
+            runAsNonRoot: true
+            {{- end }}
           args:
             - "--config=/etc/otelcol-contrib/config.yaml"
           {{- if .Values.integrations.kubernetes }}

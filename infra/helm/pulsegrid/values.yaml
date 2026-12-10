@@ -4,6 +4,24 @@ fullnameOverride: ""
 # Logical cluster name attached to Kubernetes telemetry and backend K8s collector
 clusterName: ""
 
+# Public base URL for alert notification console deep-links (e.g. https://pulsegrid.example.com)
+publicUrl: ""
+
+# Optional API authentication token for Control Plane (/api/*)
+auth:
+  token: ""
+  existingSecret: ""
+  secretKey: "api-token"
+
+# Optional notification channel secrets injected as Control Plane env vars (${env:VAR_NAME})
+notifications:
+  existingSecret: ""
+  secretEnv: {}
+
+# Kubernetes pod log explorer and live SSE log streaming
+k8sLogs:
+  enabled: true
+
 # Optional imagePullSecrets for private registries (e.g. private GHCR packages)
 imagePullSecrets: []
 
@@ -41,9 +59,17 @@ otelCollector:
   containerLogs:
     # Leave empty to collect from all namespaces except kube-system
     includeNamespaces: []
+    # Optional pod path globs to exclude from filelog (e.g. "*shoplite-api*")
+    excludePodGlobs: []
   gateway:
     # Optional upstream OTLP gRPC gateway (e.g. central cluster or host gateway)
     endpoint: ""
+    tlsInsecure: false
+    caFile: ""
+  kubelet:
+    # Enable insecureSkipVerify only on local clusters with self-signed kubelet certs (e.g. kind)
+    insecureSkipVerify: false
+    caFile: "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt"
   image:
     repository: otel/opentelemetry-collector-contrib
     tag: "0.114.0"
@@ -70,7 +96,7 @@ controlPlane:
   replicaCount: 1
   image:
     repository: ghcr.io/himanshusaini70/pulsegrid-control-plane
-    tag: "latest"
+    tag: "1.0.0"
     pullPolicy: IfNotPresent
   service:
     type: ClusterIP
@@ -107,7 +133,7 @@ mcpServer:
   replicaCount: 1
   image:
     repository: ghcr.io/himanshusaini70/pulsegrid-mcp-server
-    tag: "latest"
+    tag: "1.0.0"
     pullPolicy: IfNotPresent
   service:
     type: ClusterIP

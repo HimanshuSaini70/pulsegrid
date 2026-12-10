@@ -73,7 +73,7 @@ export const TraceWaterfall: React.FC<TraceWaterfallProps> = ({ trace }) => {
     spans.find((s) => s.spanId === selectedSpanId) ?? spans[0] ?? null;
 
   return (
-    <div className="flex flex-col gap-4 rounded-xl border border-white/[0.08] bg-[#0f1117] p-4">
+    <div className="flex flex-col gap-4 rounded-xl border border-pg-border bg-pg-surface p-4">
       {/* Trace Header */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.07] pb-3">
         <div className="flex flex-wrap items-center gap-2.5">
@@ -172,7 +172,7 @@ export const TraceWaterfall: React.FC<TraceWaterfallProps> = ({ trace }) => {
                       </span>
                     </div>
 
-                    <div className="col-span-7 relative h-6 rounded bg-[#09090b] px-1">
+                    <div className="col-span-7 relative h-6 rounded bg-pg-bg px-1">
                       <div
                         className={`absolute top-1.5 h-3 rounded-sm border ${barColor}`}
                         style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
@@ -197,7 +197,7 @@ export const TraceWaterfall: React.FC<TraceWaterfallProps> = ({ trace }) => {
         </div>
 
         {/* Span Tags Inspector */}
-        <div className="lg:col-span-4 rounded-lg border border-white/[0.08] bg-[#09090b] p-3.5">
+        <div className="lg:col-span-4 rounded-lg border border-pg-border bg-pg-bg p-3.5">
           <div className="mb-2.5 flex items-center justify-between border-b border-white/[0.07] pb-2">
             <span className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
               Span Inspector
@@ -224,11 +224,11 @@ export const TraceWaterfall: React.FC<TraceWaterfallProps> = ({ trace }) => {
               )}
 
               <div className="grid grid-cols-2 gap-2 font-mono tabular-nums">
-                <div className="rounded bg-[#0f1117] p-2 border border-white/[0.06]">
+                <div className="rounded bg-pg-surface p-2 border border-pg-border">
                   <div className="text-[10px] text-zinc-500">Duration</div>
                   <div className="text-zinc-100">{fmt(selectedSpan.durationMs, 2)} ms</div>
                 </div>
-                <div className="rounded bg-[#0f1117] p-2 border border-white/[0.06]">
+                <div className="rounded bg-pg-surface p-2 border border-pg-border">
                   <div className="text-[10px] text-zinc-500">Offset</div>
                   <div className="text-zinc-100">+{fmt(selectedSpan.startOffsetMs, 2)} ms</div>
                 </div>
@@ -236,7 +236,7 @@ export const TraceWaterfall: React.FC<TraceWaterfallProps> = ({ trace }) => {
 
               <div>
                 <div className="mb-1 text-[11px] text-zinc-500">Span IDs</div>
-                <div className="space-y-1 rounded border border-white/[0.06] bg-[#0f1117] p-2 font-mono text-[11px] text-zinc-300">
+                <div className="space-y-1 rounded border border-pg-border bg-pg-surface p-2 font-mono text-[11px] text-zinc-300">
                   <div className="truncate">spanId: {selectedSpan.spanId}</div>
                   <div className="truncate text-zinc-400">kind: {selectedSpan.kind}</div>
                   {selectedSpan.parentSpanId && (
@@ -249,7 +249,7 @@ export const TraceWaterfall: React.FC<TraceWaterfallProps> = ({ trace }) => {
 
               <div>
                 <div className="mb-1 text-[11px] text-zinc-500">Tags &amp; Attributes</div>
-                <div className="max-h-48 overflow-auto rounded border border-white/[0.06] bg-[#0f1117] p-2 font-mono text-[11px]">
+                <div className="max-h-48 overflow-auto rounded border border-pg-border bg-pg-surface p-2 font-mono text-[11px]">
                   {selectedSpan.tags && Object.keys(selectedSpan.tags).length > 0 ? (
                     <dl className="space-y-1">
                       {Object.entries(selectedSpan.tags).map(([k, v]) => (

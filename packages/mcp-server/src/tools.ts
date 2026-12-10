@@ -180,17 +180,28 @@ export const TOOL_CATALOG: ToolCatalogEntry[] = [
     name: 'check_uptime_monitors',
     title: 'Check Uptime & Synthetic Monitors',
     description:
-      'List all synthetic HTTP/TLS uptime monitors with 24h availability and latency, or trigger an immediate live probe on a specific monitor.',
+      'List all synthetic HTTP/TLS uptime monitors with 24h availability, average latency, HTTP status code, and TLS certificate expiry.',
     category: 'uptime',
     method: 'GET',
-    endpoint: '/api/uptime | POST /api/uptime/:id/check',
+    endpoint: '/api/uptime',
     readOnly: true,
+    parameters: [],
+  },
+  {
+    name: 'trigger_uptime_check',
+    title: 'Trigger Immediate Uptime Probe',
+    description:
+      'Execute an immediate live HTTP/TLS probe against a configured uptime monitor by ID.',
+    category: 'uptime',
+    method: 'POST',
+    endpoint: '/api/uptime/:id/check',
+    readOnly: false,
     parameters: [
       {
-        name: 'triggerCheckMonitorId',
+        name: 'monitorId',
         type: 'string',
-        required: false,
-        description: 'Optional monitor ID to immediately run an active probe',
+        required: true,
+        description: 'Uptime monitor ID to probe immediately',
       },
     ],
   },
@@ -342,6 +353,167 @@ export const TOOL_CATALOG: ToolCatalogEntry[] = [
       },
     ],
   },
+  {
+    name: 'get_pod_details',
+    title: 'Get Kubernetes Pod Details',
+    description:
+      'Retrieve deep Kubernetes pod specification, container states/restarts/resources, pod conditions, 120-sample CPU/memory history, resolved service name, related alerts, and related SLOs.',
+    category: 'infrastructure',
+    method: 'GET',
+    endpoint: '/api/k8s/pods/:namespace/:name',
+    readOnly: true,
+    parameters: [
+      {
+        name: 'namespace',
+        type: 'string',
+        required: true,
+        description: 'Kubernetes namespace containing the pod',
+      },
+      {
+        name: 'name',
+        type: 'string',
+        required: true,
+        description: 'Kubernetes pod name',
+      },
+    ],
+  },
+  {
+    name: 'get_pod_logs',
+    title: 'Get Kubernetes Pod Logs',
+    description:
+      'Fetch recent timestamped container logs from a Kubernetes pod with automatic severity level classification and traceId extraction.',
+    category: 'logs',
+    method: 'GET',
+    endpoint: '/api/k8s/pods/:namespace/:name/logs',
+    readOnly: true,
+    parameters: [
+      {
+        name: 'namespace',
+        type: 'string',
+        required: true,
+        description: 'Kubernetes namespace containing the pod',
+      },
+      {
+        name: 'name',
+        type: 'string',
+        required: true,
+        description: 'Kubernetes pod name',
+      },
+      {
+        name: 'container',
+        type: 'string',
+        required: false,
+        description: 'Optional container name (defaults to first container)',
+      },
+      {
+        name: 'tailLines',
+        type: 'number',
+        required: false,
+        description: 'Number of trailing log lines to return (1-500, default 200)',
+      },
+    ],
+  },
+  {
+    name: 'get_change_events',
+    title: 'Get Cluster Change Events',
+    description:
+      'Retrieve recent Kubernetes change events including deployment rollouts (with image diffs), pod restarts, pod crashes, and node NotReady transitions.',
+    category: 'infrastructure',
+    method: 'GET',
+    endpoint: '/api/changes',
+    readOnly: true,
+    parameters: [
+      {
+        name: 'sinceMinutes',
+        type: 'number',
+        required: false,
+        description: 'Optional lookback window in minutes',
+      },
+      {
+        name: 'namespace',
+        type: 'string',
+        required: false,
+        description: 'Optional Kubernetes namespace filter',
+      },
+    ],
+  },
+  {
+    name: 'list_notification_channels',
+    title: 'List Notification Channels',
+    description:
+      'List all configured PulseGrid alert notification channels (Slack, Teams, Discord, Google Chat, Telegram, PagerDuty, Opsgenie, Email, Webhook) with secrets masked.',
+    category: 'alerting',
+    method: 'GET',
+    endpoint: '/api/notifications/channels',
+    readOnly: true,
+    parameters: [],
+  },
+  {
+    name: 'send_test_notification',
+    title: 'Send Test Notification',
+    description:
+      'Send a synthetic test alert through a configured notification channel to verify formatting, connectivity, and credentials.',
+    category: 'alerting',
+    method: 'POST',
+    endpoint: '/api/notifications/channels/:id/test',
+    readOnly: false,
+    parameters: [
+      {
+        name: 'channelId',
+        type: 'string',
+        required: true,
+        description: 'Target notification channel ID',
+      },
+    ],
+  },
+  {
+    name: 'create_silence',
+    title: 'Create Alert Silence Window',
+    description:
+      'Create a time-bounded alert silence window matching optional service, severity, or ruleId predicates so matching alerts are suppressed.',
+    category: 'alerting',
+    method: 'POST',
+    endpoint: '/api/silences',
+    readOnly: false,
+    parameters: [
+      {
+        name: 'name',
+        type: 'string',
+        required: true,
+        description: 'Descriptive name for the silence window',
+      },
+      {
+        name: 'durationMinutes',
+        type: 'number',
+        required: true,
+        description: 'Duration of the silence window in minutes (1-43200)',
+      },
+      {
+        name: 'service',
+        type: 'string',
+        required: false,
+        description: 'Optional service name to match (or "*" for all services)',
+      },
+      {
+        name: 'severity',
+        type: 'critical | warning | info | *',
+        required: false,
+        description: 'Optional alert severity to match',
+      },
+      {
+        name: 'ruleId',
+        type: 'string',
+        required: false,
+        description: 'Optional alert rule ID to match',
+      },
+      {
+        name: 'reason',
+        type: 'string',
+        required: false,
+        description: 'Optional maintenance or triage reason',
+      },
+    ],
+  },
 ];
 
 export function getPulseGridApiUrl(): string {
@@ -376,6 +548,10 @@ export async function callPulseGridApi<T = unknown>(
   const headers: Record<string, string> = {
     Accept: 'application/json',
   };
+  const apiToken = process.env.PULSEGRID_API_TOKEN?.trim();
+  if (apiToken) {
+    headers.Authorization = `Bearer ${apiToken}`;
+  }
   let serializedBody: string | undefined;
   if (options.body !== undefined) {
     headers['Content-Type'] = 'application/json';
@@ -673,37 +849,48 @@ export function registerPulseGridCapabilities(server: McpServer): void {
     async () => runApiTool(() => callPulseGridApi('/api/topology'))
   );
 
-  // 7. check_uptime_monitors
+  // 7. check_uptime_monitors (read-only listing)
   server.registerTool(
     'check_uptime_monitors',
     {
       title: 'Check Uptime & Synthetic Monitors',
       description:
-        'List all configured synthetic HTTP/HTTPS uptime monitors with availability, average latency, HTTP status code, and SSL certificate expiry; or pass triggerCheckMonitorId to immediately execute an active probe.',
-      inputSchema: {
-        triggerCheckMonitorId: z
-          .string()
-          .optional()
-          .describe(
-            'Optional uptime monitor ID to trigger an immediate live check (POST /api/uptime/:id/check)'
-          ),
-      },
+        'List all configured synthetic HTTP/HTTPS uptime monitors with availability, average latency, HTTP status code, and SSL certificate expiry.',
       annotations: {
         readOnlyHint: true,
         destructiveHint: false,
         idempotentHint: true,
       },
     },
-    async ({ triggerCheckMonitorId }) =>
-      runApiTool(() => {
-        if (triggerCheckMonitorId) {
-          return callPulseGridApi(
-            `/api/uptime/${encodeURIComponent(triggerCheckMonitorId)}/check`,
-            { method: 'POST', body: {} }
-          );
-        }
-        return callPulseGridApi('/api/uptime');
-      })
+    async () => runApiTool(() => callPulseGridApi('/api/uptime'))
+  );
+
+  // 7b. trigger_uptime_check (mutating active probe)
+  server.registerTool(
+    'trigger_uptime_check',
+    {
+      title: 'Trigger Immediate Uptime Probe',
+      description:
+        'Execute an immediate live synthetic HTTP/TLS probe on a specific uptime monitor by ID (POST /api/uptime/:id/check).',
+      inputSchema: {
+        monitorId: z
+          .string()
+          .min(1)
+          .describe('Uptime monitor ID to trigger an immediate live check'),
+      },
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: false,
+      },
+    },
+    async ({ monitorId }) =>
+      runApiTool(() =>
+        callPulseGridApi(
+          `/api/uptime/${encodeURIComponent(monitorId)}/check`,
+          { method: 'POST', body: {} }
+        )
+      )
   );
 
   // 8. get_slo_status
@@ -918,6 +1105,230 @@ export function registerPulseGridCapabilities(server: McpServer): void {
           summary,
           resources: (infra as { resources?: unknown[] }).resources ?? [],
         };
+      })
+  );
+
+  // 16. get_pod_details
+  server.registerTool(
+    'get_pod_details',
+    {
+      title: 'Get Kubernetes Pod Details',
+      description:
+        'Retrieve deep Kubernetes pod details including phase, QoS class, node, conditions, container states/restarts/limits, 120-sample CPU/memory history, resolved OTLP serviceName, related alerts, and related SLOs.',
+      inputSchema: {
+        namespace: z
+          .string()
+          .min(1)
+          .describe('Kubernetes namespace of the pod (e.g., shoplite, pulsegrid-system)'),
+        name: z
+          .string()
+          .min(1)
+          .describe('Exact Kubernetes pod name'),
+      },
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+      },
+    },
+    async ({ namespace, name }) =>
+      runApiTool(() =>
+        callPulseGridApi(
+          `/api/k8s/pods/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}`
+        )
+      )
+  );
+
+  // 17. get_pod_logs
+  server.registerTool(
+    'get_pod_logs',
+    {
+      title: 'Get Kubernetes Pod Logs',
+      description:
+        'Fetch recent container logs from a Kubernetes pod with timestamp parsing, severity level classification (ERROR/WARN/INFO/DEBUG/UNKNOWN), and traceId extraction.',
+      inputSchema: {
+        namespace: z
+          .string()
+          .min(1)
+          .describe('Kubernetes namespace of the pod'),
+        name: z
+          .string()
+          .min(1)
+          .describe('Exact Kubernetes pod name'),
+        container: z
+          .string()
+          .optional()
+          .describe('Optional container name within the pod'),
+        tailLines: z
+          .number()
+          .int()
+          .min(1)
+          .max(500)
+          .optional()
+          .describe('Maximum number of trailing log lines to fetch (1-500, default: 200)'),
+      },
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+      },
+    },
+    async ({ namespace, name, container, tailLines }) =>
+      runApiTool(() =>
+        callPulseGridApi(
+          `/api/k8s/pods/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}/logs`,
+          {
+            query: {
+              container,
+              tailLines,
+            },
+          }
+        )
+      )
+  );
+
+  // 18. get_change_events
+  server.registerTool(
+    'get_change_events',
+    {
+      title: 'Get Cluster Change Events',
+      description:
+        'List recent Kubernetes infrastructure and deployment change events (deployment rollouts with image diffs, pod restarts, pod crashes, and node NotReady events) for change correlation.',
+      inputSchema: {
+        sinceMinutes: z
+          .number()
+          .min(1)
+          .optional()
+          .describe('Optional lookback window in minutes (e.g., 30)'),
+        namespace: z
+          .string()
+          .optional()
+          .describe('Optional Kubernetes namespace filter'),
+      },
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+      },
+    },
+    async ({ sinceMinutes, namespace }) =>
+      runApiTool(() => {
+        const since =
+          sinceMinutes !== undefined && sinceMinutes > 0
+            ? Math.floor(Date.now() - sinceMinutes * 60_000)
+            : undefined;
+        return callPulseGridApi('/api/changes', {
+          query: {
+            since,
+            namespace,
+          },
+        });
+      })
+  );
+
+  // 19. list_notification_channels
+  server.registerTool(
+    'list_notification_channels',
+    {
+      title: 'List Notification Channels',
+      description:
+        'List all configured PulseGrid alert notification channels (Slack, Teams, Discord, Google Chat, Telegram, PagerDuty, Opsgenie, Email, Webhook) with secrets safely masked.',
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+      },
+    },
+    async () => runApiTool(() => callPulseGridApi('/api/notifications/channels'))
+  );
+
+  // 20. send_test_notification
+  server.registerTool(
+    'send_test_notification',
+    {
+      title: 'Send Test Notification',
+      description:
+        'Send a synthetic test alert through a configured notification channel to verify end-to-end delivery and payload formatting.',
+      inputSchema: {
+        channelId: z
+          .string()
+          .min(1)
+          .describe('ID of the notification channel to test'),
+      },
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: false,
+      },
+    },
+    async ({ channelId }) =>
+      runApiTool(() =>
+        callPulseGridApi(
+          `/api/notifications/channels/${encodeURIComponent(channelId)}/test`,
+          { method: 'POST', body: {} }
+        )
+      )
+  );
+
+  // 21. create_silence
+  server.registerTool(
+    'create_silence',
+    {
+      title: 'Create Alert Silence Window',
+      description:
+        'Create a time-bounded alert silence window (maintenance window) to suppress notifications matching optional service, severity, or ruleId predicates.',
+      inputSchema: {
+        name: z
+          .string()
+          .min(1)
+          .describe('Human-readable name for the silence window'),
+        durationMinutes: z
+          .number()
+          .min(1)
+          .max(43200)
+          .describe('Duration of the silence window in minutes (1 to 43200)'),
+        service: z
+          .string()
+          .optional()
+          .describe('Optional service name to silence (or "*" for all)'),
+        severity: z
+          .enum(['critical', 'warning', 'info', '*'])
+          .optional()
+          .describe('Optional alert severity to silence'),
+        ruleId: z
+          .string()
+          .optional()
+          .describe('Optional alert rule ID to silence'),
+        reason: z
+          .string()
+          .optional()
+          .describe('Optional explanation or change ticket reference'),
+      },
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: false,
+      },
+    },
+    async ({ name, durationMinutes, service, severity, ruleId, reason }) =>
+      runApiTool(() => {
+        const startsAtMs = Date.now();
+        const endsAtMs = startsAtMs + durationMinutes * 60_000;
+        const match: Record<string, string> = {};
+        if (service) match.service = service;
+        if (severity) match.severity = severity;
+        if (ruleId) match.ruleId = ruleId;
+
+        return callPulseGridApi('/api/silences', {
+          method: 'POST',
+          body: {
+            name,
+            reason,
+            match,
+            startsAt: new Date(startsAtMs).toISOString(),
+            endsAt: new Date(endsAtMs).toISOString(),
+          },
+        });
       })
   );
 

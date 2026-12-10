@@ -199,7 +199,7 @@ export interface LogEntry {
   traceId?: string;
   spanId?: string;
   message: string;
-  source: 'otlp' | 'system' | 'simulator';
+  source: 'otlp' | 'container' | 'system' | 'synthetic' | 'simulator' | string;
   attributes: Record<string, unknown>;
 }
 
@@ -276,19 +276,53 @@ export interface SloStatus extends SloConfig {
 }
 
 export type AlertSeverity = 'critical' | 'warning' | 'info';
-export type AlertStatus = 'firing' | 'acknowledged' | 'resolved';
+export type AlertStatus = 'pending' | 'firing' | 'acknowledged' | 'resolved';
+export type AlertMetric =
+  | 'errorRate'
+  | 'p95Ms'
+  | 'cpuPercent'
+  | 'memoryPercent'
+  | 'uptimeDown'
+  | 'burnRate'
+  | 'k8sPodCrashLoop'
+  | 'k8sNodeNotReady'
+  | 'logErrorCount'
+  | 'logPatternCount'
+  | 'rps'
+  | 'k8sPodRestarts';
+export type AlertCondition = '>' | '>=' | '<' | '<=' | '==';
 
 export interface AlertRule {
   id: string;
   name: string;
   service: string;
-  metric: 'errorRate' | 'p95Ms' | 'cpuPercent' | 'memoryPercent' | 'uptimeDown' | 'burnRate';
-  condition: '>' | '>=' | '<';
+  metric: AlertMetric;
+  condition: AlertCondition;
   threshold: number;
   severity: AlertSeverity;
   enabled: boolean;
   description: string;
   windowSec: number;
+  forSec?: number;
+  resolveAfterSec?: number;
+  pattern?: string;
+  labels?: Record<string, string>;
+  isBuiltin?: boolean;
+  channelIds?: string[];
+}
+
+export interface AlertNote {
+  id: string;
+  author: string;
+  text: string;
+  at: string;
+}
+
+export interface AlertTimelineEvent {
+  at: string;
+  type: string;
+  actor?: string;
+  detail: string;
 }
 
 export interface AlertIncident {
@@ -302,19 +336,180 @@ export interface AlertIncident {
   value: number;
   threshold: number;
   firedAt: string;
+  pendingSince?: string;
+  healthySince?: string;
   acknowledgedAt?: string;
+  acknowledgedBy?: string;
   resolvedAt?: string;
+  assignedTo?: string;
+  silenced?: boolean;
   labels: Record<string, string>;
+  notes?: AlertNote[];
+  timeline?: AlertTimelineEvent[];
+}
+
+export interface AlertCounts {
+  pending?: number;
+  firing: number;
+  acknowledged: number;
+  resolved: number;
+  total?: number;
 }
 
 export interface AlertsResponse {
   incidents: AlertIncident[];
   rules: AlertRule[];
-  summary: {
+  counts?: AlertCounts;
+  summary?: {
     firing: number;
     acknowledged: number;
     resolved: number;
+    pending?: number;
   };
+  silencedCount?: number;
+}
+
+export interface AlertSample {
+  ts?: number | string;
+  timestamp?: string;
+  value?: number;
+  message?: string;
+  service?: string;
+  [key: string]: unknown;
+}
+
+export interface AlertDetailResponse {
+  incident: AlertIncident;
+  rule?: AlertRule | null;
+  deliveries?: NotificationDelivery[];
+  samples?: AlertSample[];
+}
+
+export interface AlertRulePreviewPayload {
+  service: string;
+  metric: AlertMetric;
+  condition: AlertCondition;
+  threshold: number;
+  windowSec: number;
+  pattern?: string;
+}
+
+export interface AlertRulePreviewResponse {
+  currentValue: number;
+  threshold: number;
+  condition: AlertCondition;
+  wouldTrigger: boolean;
+  matchingSamples?: Array<Record<string, unknown> | string>;
+  evaluatedAt: string;
+}
+
+export interface AlertStatsResponse {
+  range: string;
+  totalIncidents: number;
+  firing: number;
+  pending: number;
+  acknowledged: number;
+  resolved: number;
+  mttaSec: number | null;
+  mttrSec: number | null;
+  topNoisyRules: Array<{ ruleId: string; name: string; count: number }>;
+  bySeverity: Record<string, number>;
+  byService: Record<string, number>;
+}
+
+export interface NotificationChannelField {
+  name: string;
+  label: string;
+  type: 'text' | 'password' | 'number' | 'boolean' | 'select' | 'textarea' | string;
+  required?: boolean;
+  secret?: boolean;
+  placeholder?: string;
+  helpText?: string;
+  options?: Array<string | { label: string; value: string }>;
+}
+
+export interface NotificationChannelTypeMeta {
+  type: string;
+  label: string;
+  description: string;
+  fields: NotificationChannelField[];
+}
+
+export interface NotificationChannel {
+  id: string;
+  name: string;
+  type: string;
+  enabled: boolean;
+  isDefault?: boolean;
+  config: Record<string, unknown>;
+  lastTestAt?: string;
+  lastTestOk?: boolean;
+  lastTestError?: string;
+  lastDeliveryAt?: string;
+  lastDeliveryStatus?: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface NotificationPolicy {
+  id: string;
+  name: string;
+  enabled: boolean;
+  match: {
+    severities?: AlertSeverity[];
+    services?: string[];
+    ruleIds?: string[];
+  };
+  channelIds: string[];
+  includeDefaultChannels?: boolean;
+  notifyOn: Array<'firing' | 'acknowledged' | 'resolved' | string>;
+  repeatIntervalMin?: number;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface SilenceRule {
+  id: string;
+  name: string;
+  reason?: string;
+  match: {
+    service?: string;
+    severity?: AlertSeverity | string;
+    ruleId?: string;
+  };
+  startsAt: string;
+  endsAt: string;
+  createdBy?: string;
+  active?: boolean;
+}
+
+export interface NotificationDelivery {
+  id: string;
+  incidentId?: string;
+  incidentName?: string;
+  ruleId?: string;
+  channelId: string;
+  channelName?: string;
+  channelType?: string;
+  eventType: string;
+  status: 'sent' | 'failed' | 'rate_limited' | 'suppressed' | string;
+  httpStatus?: number;
+  attemptCount?: number;
+  error?: string;
+  suppressionReason?: string;
+  sentAt?: string;
+  timestamp?: string;
+  createdAt?: string;
+}
+
+export interface NotificationStatsResponse {
+  totalDeliveries: number;
+  sent: number;
+  failed: number;
+  suppressed: number;
+  byChannelType: Record<string, { total: number; sent: number; failed: number } | number>;
+  activeSilences: number;
+  enabledChannels: number;
 }
 
 export interface RcaCausalStep {
@@ -446,4 +641,125 @@ export interface StreamTelemetryEvent {
   timestamp: string;
   overview: OverviewResponse;
   latestLogs: LogEntry[];
+}
+
+export interface AuthCheckResponse {
+  authRequired: boolean;
+  authenticated?: boolean;
+}
+
+export interface K8sPodContainer {
+  name: string;
+  image: string;
+  ready: boolean;
+  restartCount: number;
+  state: string;
+  reason?: string;
+  message?: string;
+  ports?: Array<{ name?: string; containerPort: number; protocol?: string }>;
+  resources?: {
+    requests?: { cpu?: string; memory?: string };
+    limits?: { cpu?: string; memory?: string };
+  };
+}
+
+export interface K8sPodCondition {
+  type: string;
+  status: string;
+  reason?: string;
+  message?: string;
+  lastTransitionTime?: string;
+}
+
+export interface K8sPodMetricPoint {
+  ts: number;
+  time: string;
+  cpuPercent: number;
+  memoryPercent: number;
+  cpuMillicores?: number;
+  memoryMi?: number;
+}
+
+export interface K8sPodDetail {
+  name: string;
+  namespace: string;
+  status: 'healthy' | 'warning' | 'critical';
+  phase: string;
+  nodeName: string;
+  podIP: string;
+  hostIP?: string;
+  qosClass?: string;
+  age?: string;
+  createdAt?: string;
+  restarts: number;
+  ownerKind?: string;
+  ownerName?: string;
+  serviceName?: string;
+  labels: Record<string, string>;
+  annotations?: Record<string, string>;
+  containers: K8sPodContainer[];
+  conditions: K8sPodCondition[];
+  metricsHistory?: K8sPodMetricPoint[];
+  cpuPercent?: number;
+  memoryPercent?: number;
+  cpuMillicores?: number;
+  memoryMi?: number;
+}
+
+export interface K8sPodEvent {
+  id?: string;
+  type: 'Normal' | 'Warning' | string;
+  reason: string;
+  message: string;
+  count?: number;
+  firstTimestamp?: string;
+  lastTimestamp?: string;
+  timestamp?: string;
+  source?: string;
+}
+
+export interface K8sPodLogLine {
+  id?: string;
+  timestamp?: string;
+  ts?: string;
+  level?: string;
+  severity?: string;
+  container?: string;
+  message?: string;
+  line?: string;
+  json?: Record<string, unknown> | null;
+  traceId?: string;
+  raw?: string;
+}
+
+export interface K8sPodLogsResponse {
+  pod?: string;
+  namespace?: string;
+  container?: string;
+  lines?: K8sPodLogLine[];
+  logs?: K8sPodLogLine[] | string[];
+}
+
+export interface ChangeEvent {
+  id: string;
+  timestamp: string;
+  ts?: number;
+  type: string;
+  title: string;
+  service?: string;
+  namespace?: string;
+  version?: string;
+  author?: string;
+  summary?: string;
+}
+
+export interface LogPattern {
+  id?: string;
+  template: string;
+  pattern?: string;
+  count: number;
+  severity: LogSeverity | string;
+  services: string[];
+  sampleMessage?: string;
+  lastSeen?: string;
 }

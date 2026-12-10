@@ -483,35 +483,52 @@ export function evaluateRca(): RcaReport {
       }
     }
 
-    // Correlate unhealthy/restarting K8s pods in affected namespaces or matching service names
-    if (realK8sPodsUnhealthy.length > 0) {
-      const affectedNamespaces = new Set<string>();
-      for (const tr of candidateTraces) {
-        for (const sp of tr.spans) {
-          const ns = sp.tags['k8s.namespace.name'];
-          if (ns !== undefined && String(ns).trim()) {
-            affectedNamespaces.add(String(ns).trim());
-          }
-        }
-      }
-      for (const l of recentErrors) {
-        const ns = l.attributes['k8s.namespace.name'];
+    // Correlate unhealthy/restarting K8s pods and recent K8s change events
+    const affectedNamespaces = new Set<string>();
+    for (const tr of candidateTraces) {
+      for (const sp of tr.spans) {
+        const ns = sp.tags['k8s.namespace.name'];
         if (ns !== undefined && String(ns).trim()) {
           affectedNamespaces.add(String(ns).trim());
         }
       }
-      for (const al of firingAlerts) {
-        if (al.labels.namespace) {
-          affectedNamespaces.add(al.labels.namespace);
+    }
+    for (const l of recentErrors) {
+      const ns = l.attributes['k8s.namespace.name'];
+      if (ns !== undefined && String(ns).trim()) {
+        affectedNamespaces.add(String(ns).trim());
+      }
+    }
+    for (const al of firingAlerts) {
+      if (al.labels.namespace) {
+        affectedNamespaces.add(al.labels.namespace);
+      }
+    }
+
+    const candidateNames = new Set<string>([
+      ...affectedSet,
+      rootCauseService,
+      primaryOtlpService,
+    ]);
+
+    for (const res of store.infraResources.values()) {
+      if (res.type === 'k8s' && res.subtype === 'pod' && res.labels.namespace) {
+        const ownerName = String(res.metrics.ownerName || '').toLowerCase();
+        const podNameLower = res.name.toLowerCase();
+        for (const svc of candidateNames) {
+          const s = svc.toLowerCase();
+          if (
+            s &&
+            s !== 'unknown-service' &&
+            (podNameLower.includes(s) || ownerName.includes(s) || s.includes(podNameLower))
+          ) {
+            affectedNamespaces.add(res.labels.namespace);
+          }
         }
       }
+    }
 
-      const candidateNames = new Set<string>([
-        ...affectedSet,
-        rootCauseService,
-        primaryOtlpService,
-      ]);
-
+    if (realK8sPodsUnhealthy.length > 0) {
       const matchingK8sPods = realK8sPodsUnhealthy.filter((pod) => {
         if (addedK8sPodComponents.has(pod.name)) return false;
         const podNs = pod.labels.namespace || '';
@@ -539,6 +556,81 @@ export function evaluateRca(): RcaReport {
           detail: `Kubernetes pod ${ns}/${pod.name} is ${phase} (restarts=${restarts}, ready=${pod.metrics.ready ?? '0/1'}).`,
         });
       }
+    }
+
+    // Correlate K8s ChangeEvents within 15 minutes before the incident
+    const nowMs = Date.now();
+    const changeCutoffMs = nowMs - 15 * 60 * 1000;
+    const matchesAffectedScope = (ns: string | undefined, name: string, owner?: string): boolean => {
+      if (ns && affectedNamespaces.has(ns)) return true;
+      const nameLower = name.toLowerCase();
+      const ownerLower = (owner || '').toLowerCase();
+      for (const svc of candidateNames) {
+        const s = svc.toLowerCase();
+        if (
+          s &&
+          s !== 'unknown-service' &&
+          (nameLower.includes(s) ||
+            s.includes(nameLower) ||
+            (ownerLower && (ownerLower.includes(s) || s.includes(ownerLower))))
+        ) {
+          return true;
+        }
+      }
+      return false;
+    };
+
+    const recentDeployments = store.changeEvents
+      .filter(
+        (ev) =>
+          ev.type === 'deployment' &&
+          ev.ts >= changeCutoffMs &&
+          ev.ts <= nowMs &&
+          matchesAffectedScope(ev.namespace, ev.name)
+      )
+      .slice(0, 2);
+
+    for (const ev of recentDeployments) {
+      const minsAgo = Math.max(1, Math.round((nowMs - ev.ts) / 60_000));
+      const fromImg = ev.details.fromImage ? String(ev.details.fromImage) : '';
+      const toImg = ev.details.toImage ? String(ev.details.toImage) : '';
+      const detailText =
+        fromImg && toImg
+          ? `Deployment ${ev.name} rolled out (image ${fromImg} -> ${toImg}) ${minsAgo} min before errors`
+          : `Deployment ${ev.name} rolled out (gen ${ev.details.previousGeneration ?? '?'} -> ${ev.details.generation ?? '?'}) ${minsAgo} min before errors`;
+      causalChain.push({
+        step: stepNum++,
+        component: ev.name,
+        signal: 'infra',
+        detail: detailText,
+      });
+    }
+
+    const recentPodChangeEvents = store.changeEvents
+      .filter(
+        (ev) =>
+          (ev.type === 'pod_crash' || ev.type === 'pod_restart') &&
+          ev.ts >= changeCutoffMs &&
+          ev.ts <= nowMs &&
+          matchesAffectedScope(
+            ev.namespace,
+            ev.name,
+            ev.details.ownerName ? String(ev.details.ownerName) : undefined
+          )
+      )
+      .slice(0, 3);
+
+    const seenPodChangeKeys = new Set<string>();
+    for (const ev of recentPodChangeEvents) {
+      const dedupKey = `${ev.type}:${ev.namespace || ''}/${ev.name}`;
+      if (seenPodChangeKeys.has(dedupKey)) continue;
+      seenPodChangeKeys.add(dedupKey);
+      causalChain.push({
+        step: stepNum++,
+        component: ev.name,
+        signal: 'infra',
+        detail: ev.summary,
+      });
     }
 
     // Trace upstream callers via topology edges

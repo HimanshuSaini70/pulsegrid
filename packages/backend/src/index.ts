@@ -2,34 +2,74 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import cors from 'cors';
-import express, { Request, Response } from 'express';
-import { collectHostTelemetry, startHostCollector } from './collector/hostCollector.js';
-import { startK8sCollector } from './collector/k8sCollector.js';
+import express, { NextFunction, Request, Response } from 'express';
+import { collectHostTelemetry, startHostCollector, stopHostCollector } from './collector/hostCollector.js';
+import {
+  getK8sPodDetail,
+  getK8sPodEvents,
+  startK8sCollector,
+  stopK8sCollector,
+} from './collector/k8sCollector.js';
+import { fetchK8sPodLogs, K8sLogsError, streamK8sPodLogs } from './collector/k8sLogs.js';
 import { ingestOtlpLogs, ingestOtlpMetrics, ingestOtlpTraces } from './collector/otlpIngest.js';
-import { probeMonitor, startUptimeRunner } from './collector/uptimeRunner.js';
+import { ALLOWED_UPTIME_METHODS, SsrfError, validateMonitorUrl } from './collector/ssrfGuard.js';
+import { probeMonitor, startUptimeRunner, stopUptimeRunner } from './collector/uptimeRunner.js';
 import {
   runSimulationTick,
   seedInitialWorkload,
   startWorkloadSimulator,
+  stopWorkloadSimulator,
 } from './collector/workloadSim.js';
 import {
   checkExternalBackends,
   executePromqlQuery,
   startExternalBackendPoller,
+  stopExternalBackendPoller,
 } from './connectors/externalBackends.js';
-import { evaluateAlerts, ingestAlertmanagerWebhook } from './engine/alertEngine.js';
+import { evaluateAlerts } from './engine/alertEngine.js';
+import { alertEvents } from './engine/alertEvents.js';
 import { generateConfigs } from './engine/configGenerator.js';
+import { extractLogPatterns } from './engine/logPatterns.js';
+import {
+  registerNotificationRoutes,
+  startNotificationDispatcher,
+  stopNotificationDispatcher,
+} from './engine/notifications/index.js';
 import { evaluateRca } from './engine/rcaEngine.js';
 import { clearSimulatorEntries, refreshOtlpServices } from './engine/serviceAggregator.js';
 import { evaluateSlos } from './engine/sloEngine.js';
-import { REPO_ROOT, store } from './store.js';
-import { ChaosType, LogEntry, LogVolumeBucket, OverviewResponse, SloConfig } from './types.js';
+import { stopSloRecorder } from './engine/sloRecorder.js';
+import {
+  authMiddleware,
+  getConfiguredApiToken,
+  isRequestAuthenticated,
+} from './middleware/auth.js';
+import { registerAlertRoutes } from './routes/alertRoutes.js';
+import { registerSloRoutes } from './routes/sloRoutes.js';
+import { MAX_UPTIME_MONITORS, REPO_ROOT, store } from './store.js';
+import { ChaosType, LogEntry, LogVolumeBucket, OverviewResponse } from './types.js';
 
 const PORT = Number(process.env.PORT || 4101);
+const MAX_SSE_CLIENTS = 50;
+const VALID_CHAOS_TYPES = new Set<string>([
+  'latency_spike',
+  'error_burst',
+  'redis_outage',
+  'db_saturation',
+  'pod_crashloop',
+  'clear',
+]);
+const activeSseClients = new Set<Response>();
 const app = express();
 
-app.use(cors());
+const corsOrigins = process.env.PULSEGRID_CORS_ORIGINS
+  ? process.env.PULSEGRID_CORS_ORIGINS.split(',')
+      .map((s) => s.trim())
+      .filter(Boolean)
+  : null;
+app.use(cors({ origin: corsOrigins && corsOrigins.length > 0 ? corsOrigins : true }));
 app.use(express.json({ limit: '10mb' }));
+app.use('/api', authMiddleware);
 
 function runEngines(): void {
   evaluateSlos();
@@ -186,31 +226,74 @@ app.get('/api/health', (_req: Request, res: Response) => {
   });
 });
 
+app.get('/api/auth/check', (req: Request, res: Response) => {
+  const expected = getConfiguredApiToken();
+  if (!expected) {
+    res.json({ authRequired: false, authenticated: true });
+    return;
+  }
+  res.json({
+    authRequired: true,
+    authenticated: isRequestAuthenticated(req, expected),
+  });
+});
+
 app.get('/api/overview', (_req: Request, res: Response) => {
   res.json(buildOverviewResponse());
 });
 
 app.get('/api/stream', (req: Request, res: Response) => {
+  if (activeSseClients.size >= MAX_SSE_CLIENTS) {
+    res.status(429).json({ error: 'Too many active telemetry streams' });
+    return;
+  }
+
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('Cache-Control', 'no-cache');
   res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
   res.flushHeaders?.();
 
+  activeSseClients.add(res);
+  let cleanedUp = false;
+  let interval: NodeJS.Timeout | null = null;
+
+  const cleanup = () => {
+    if (cleanedUp) return;
+    cleanedUp = true;
+    activeSseClients.delete(res);
+    if (interval) {
+      clearInterval(interval);
+      interval = null;
+    }
+  };
+
   const sendPayload = () => {
+    if (cleanedUp || res.writableEnded || res.destroyed) {
+      cleanup();
+      return;
+    }
+    if (res.writableNeedDrain) {
+      return;
+    }
     const payload = {
       timestamp: new Date().toISOString(),
       overview: buildOverviewResponse(),
       latestLogs: store.logs.slice(0, 15),
     };
-    res.write(`event: telemetry\ndata: ${JSON.stringify(payload)}\n\n`);
+    try {
+      res.write(`event: telemetry\ndata: ${JSON.stringify(payload)}\n\n`);
+    } catch {
+      cleanup();
+    }
   };
 
   sendPayload();
-  const interval = setInterval(sendPayload, 2500);
+  interval = setInterval(sendPayload, 2500);
 
-  req.on('close', () => {
-    clearInterval(interval);
-  });
+  req.on('close', cleanup);
+  res.on('close', cleanup);
+  res.on('error', cleanup);
 });
 
 // ---------------------------------------------------------------------------
@@ -228,10 +311,22 @@ app.post('/api/modules/:id/toggle', async (req: Request, res: Response) => {
     res.status(404).json({ error: `Unknown module: ${id}` });
     return;
   }
-  const body = (req.body ?? {}) as { enabled?: boolean };
+  const body = (req.body ?? {}) as { enabled?: unknown };
+  if (body.enabled !== undefined && typeof body.enabled !== 'boolean') {
+    res.status(400).json({ error: 'enabled must be a boolean' });
+    return;
+  }
+  const prevEnabled = mod.enabled;
+  const prevStatus = mod.status;
   mod.enabled = typeof body.enabled === 'boolean' ? body.enabled : !mod.enabled;
   mod.status = store.computeModuleStatus(mod);
-  await store.persist();
+  try {
+    await store.persistStrict();
+  } catch (err) {
+    mod.enabled = prevEnabled;
+    mod.status = prevStatus;
+    throw err;
+  }
 
   res.json({
     module: mod,
@@ -258,10 +353,22 @@ app.post('/api/integrations/:id/toggle', async (req: Request, res: Response) => 
     res.status(404).json({ error: `Unknown integration: ${id}` });
     return;
   }
-  const body = (req.body ?? {}) as { enabled?: boolean };
+  const body = (req.body ?? {}) as { enabled?: unknown };
+  if (body.enabled !== undefined && typeof body.enabled !== 'boolean') {
+    res.status(400).json({ error: 'enabled must be a boolean' });
+    return;
+  }
+  const prevEnabled = integ.enabled;
+  const prevStatus = integ.status;
   integ.enabled = typeof body.enabled === 'boolean' ? body.enabled : !integ.enabled;
   integ.status = integ.enabled ? 'active' : 'disabled';
-  await store.persist();
+  try {
+    await store.persistStrict();
+  } catch (err) {
+    integ.enabled = prevEnabled;
+    integ.status = prevStatus;
+    throw err;
+  }
 
   res.json({
     integration: integ,
@@ -284,6 +391,98 @@ app.get('/api/integrations/:id/snippet', (req: Request, res: Response) => {
 // ---------------------------------------------------------------------------
 app.get('/api/k8s/summary', (_req: Request, res: Response) => {
   res.json(store.k8sSummary);
+});
+
+app.get('/api/k8s/pods/:namespace/:name', (req: Request, res: Response) => {
+  const namespace = String(req.params.namespace);
+  const name = String(req.params.name);
+  const detail = getK8sPodDetail(namespace, name);
+  if (!detail) {
+    res.status(404).json({ error: 'Pod not found' });
+    return;
+  }
+  res.json(detail);
+});
+
+app.get('/api/k8s/pods/:namespace/:name/events', async (req: Request, res: Response) => {
+  const namespace = String(req.params.namespace);
+  const name = String(req.params.name);
+  try {
+    const events = await getK8sPodEvents(namespace, name);
+    res.json({ events });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    res.status(502).json({ error: message });
+  }
+});
+
+app.get('/api/k8s/pods/:namespace/:name/logs', async (req: Request, res: Response) => {
+  if (process.env.K8S_LOGS_ENABLED === 'false') {
+    res.status(403).json({ error: 'K8s pod logs disabled by configuration' });
+    return;
+  }
+  const namespace = String(req.params.namespace);
+  const name = String(req.params.name);
+  const container = String(req.query.container || '').trim() || undefined;
+  const tailLinesRaw = Number(req.query.tailLines ?? 200);
+  const tailLines = Number.isFinite(tailLinesRaw) ? tailLinesRaw : 200;
+  const sinceSecondsRaw = req.query.sinceSeconds !== undefined ? Number(req.query.sinceSeconds) : undefined;
+  const sinceSeconds =
+    sinceSecondsRaw !== undefined && Number.isFinite(sinceSecondsRaw) && sinceSecondsRaw > 0
+      ? sinceSecondsRaw
+      : undefined;
+
+  try {
+    const out = await fetchK8sPodLogs({
+      namespace,
+      name,
+      container,
+      tailLines,
+      sinceSeconds,
+    });
+    res.json(out);
+  } catch (err) {
+    if (err instanceof K8sLogsError) {
+      res.status(err.statusCode).json({ error: err.message });
+      return;
+    }
+    const message = err instanceof Error ? err.message : String(err);
+    res.status(502).json({ error: message });
+  }
+});
+
+app.get('/api/k8s/pods/:namespace/:name/logs/stream', (req: Request, res: Response) => {
+  if (process.env.K8S_LOGS_ENABLED === 'false') {
+    res.status(403).json({ error: 'K8s pod logs disabled by configuration' });
+    return;
+  }
+  const namespace = String(req.params.namespace);
+  const name = String(req.params.name);
+  const container = String(req.query.container || '').trim() || undefined;
+  const tailLinesRaw = Number(req.query.tailLines ?? 50);
+  const tailLines = Number.isFinite(tailLinesRaw) ? tailLinesRaw : 50;
+
+  streamK8sPodLogs(req, res, {
+    namespace,
+    name,
+    container,
+    tailLines,
+  });
+});
+
+app.get('/api/changes', (req: Request, res: Response) => {
+  const sinceRaw = Number(req.query.since || 0);
+  const since = Number.isFinite(sinceRaw) && sinceRaw > 0 ? sinceRaw : 0;
+  const namespace = String(req.query.namespace || '').trim();
+
+  let events = store.changeEvents;
+  if (since > 0) {
+    events = events.filter((ev) => ev.ts >= since);
+  }
+  if (namespace) {
+    events = events.filter((ev) => ev.namespace === namespace);
+  }
+  res.json({ events });
 });
 
 app.get('/api/infra', (req: Request, res: Response) => {
@@ -354,9 +553,9 @@ app.get('/api/metrics', (req: Request, res: Response) => {
         return {
           ...pt,
           rps: Number((pt.rps * rpsRatio).toFixed(2)),
-          p50: Number((selectedSvc.p50Ms * (0.9 + Math.random() * 0.2)).toFixed(1)),
+          p50: Number((selectedSvc.p50Ms * Math.min(1.3, Math.max(0.7, p95Ratio))).toFixed(1)),
           p95: Number((pt.p95 * Math.min(1.5, Math.max(0.25, p95Ratio))).toFixed(1)),
-          p99: Number((selectedSvc.p99Ms * (0.9 + Math.random() * 0.2)).toFixed(1)),
+          p99: Number((selectedSvc.p99Ms * Math.min(1.3, Math.max(0.7, p95Ratio))).toFixed(1)),
           errorRate: Number(selectedSvc.errorRate.toFixed(2)),
         };
       })
@@ -386,6 +585,8 @@ app.get('/api/metrics', (req: Request, res: Response) => {
 
 app.get('/api/traces', (req: Request, res: Response) => {
   const service = String(req.query.service || '').trim();
+  const pod = String(req.query.pod || '').trim();
+  const namespace = String(req.query.namespace || '').trim();
   const minDurationMs = Number(req.query.minDurationMs || 0);
   const errorsOnly = String(req.query.errorsOnly || '').toLowerCase() === 'true';
   const limit = Math.min(200, Math.max(1, Number(req.query.limit || 50)));
@@ -393,6 +594,16 @@ app.get('/api/traces', (req: Request, res: Response) => {
   let list = store.traces;
   if (service) {
     list = list.filter((t) => t.services.includes(service) || t.rootService === service);
+  }
+  if (pod) {
+    list = list.filter((t) =>
+      t.spans.some((sp) => String(sp.tags['k8s.pod.name'] ?? '') === pod)
+    );
+  }
+  if (namespace) {
+    list = list.filter((t) =>
+      t.spans.some((sp) => String(sp.tags['k8s.namespace.name'] ?? '') === namespace)
+    );
   }
   if (!Number.isNaN(minDurationMs) && minDurationMs > 0) {
     list = list.filter((t) => t.durationMs >= minDurationMs);
@@ -420,11 +631,24 @@ app.get('/api/topology', (_req: Request, res: Response) => {
   res.json(store.topology);
 });
 
+app.get('/api/logs/patterns', (req: Request, res: Response) => {
+  const service = String(req.query.service || '').trim() || undefined;
+  const severity = String(req.query.severity || '').trim() || undefined;
+  const namespace = String(req.query.namespace || '').trim() || undefined;
+  const limitRaw = Number(req.query.limit ?? 50);
+  const limit = Number.isFinite(limitRaw) ? limitRaw : 50;
+
+  const patterns = extractLogPatterns({ service, severity, namespace, limit });
+  res.json({ patterns });
+});
+
 app.get('/api/logs', (req: Request, res: Response) => {
   const q = String(req.query.q || '').trim().toLowerCase();
   const severity = String(req.query.severity || '').trim().toUpperCase();
   const service = String(req.query.service || '').trim();
   const traceId = String(req.query.traceId || '').trim();
+  const pod = String(req.query.pod || '').trim();
+  const namespace = String(req.query.namespace || '').trim();
   const limit = Math.min(500, Math.max(1, Number(req.query.limit || 100)));
 
   let filtered = store.logs;
@@ -436,6 +660,14 @@ app.get('/api/logs', (req: Request, res: Response) => {
   }
   if (traceId) {
     filtered = filtered.filter((l) => l.traceId === traceId);
+  }
+  if (pod) {
+    filtered = filtered.filter((l) => String(l.attributes?.['k8s.pod.name'] ?? '') === pod);
+  }
+  if (namespace) {
+    filtered = filtered.filter(
+      (l) => String(l.attributes?.['k8s.namespace.name'] ?? '') === namespace
+    );
   }
   if (q) {
     filtered = filtered.filter(
@@ -479,35 +711,88 @@ app.get('/api/uptime', (_req: Request, res: Response) => {
 });
 
 app.post('/api/uptime', async (req: Request, res: Response) => {
-  const body = (req.body ?? {}) as {
-    name?: string;
-    url?: string;
-    method?: string;
-    intervalSec?: number;
+  if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
+    res.status(400).json({ error: 'Request body must be a JSON object' });
+    return;
+  }
+  if (store.uptimeMonitors.length >= MAX_UPTIME_MONITORS) {
+    res.status(400).json({ error: `Uptime monitor limit reached (max ${MAX_UPTIME_MONITORS})` });
+    return;
+  }
+
+  const body = req.body as {
+    name?: unknown;
+    url?: unknown;
+    method?: unknown;
+    intervalSec?: unknown;
   };
-  if (!body.name || !body.url) {
-    res.status(400).json({ error: 'Both name and url are required' });
+  if (typeof body.name !== 'string' || body.name.trim().length === 0 || body.name.trim().length > 120) {
+    res.status(400).json({ error: 'name must be a non-empty string (max 120 chars)' });
+    return;
+  }
+  if (typeof body.url !== 'string' || body.url.trim().length === 0 || body.url.trim().length > 2048) {
+    res.status(400).json({ error: 'url must be a non-empty string (max 2048 chars)' });
+    return;
+  }
+
+  const method = body.method === undefined ? 'GET' : typeof body.method === 'string' ? body.method.trim().toUpperCase() : '';
+  if (!ALLOWED_UPTIME_METHODS.has(method)) {
+    res.status(400).json({ error: 'method must be GET, HEAD, or POST' });
+    return;
+  }
+
+  let intervalSec = 15;
+  if (body.intervalSec !== undefined) {
+    if (typeof body.intervalSec !== 'number' || !Number.isFinite(body.intervalSec) || body.intervalSec <= 0) {
+      res.status(400).json({ error: 'intervalSec must be a positive finite number' });
+      return;
+    }
+    intervalSec = Math.min(86400, Math.max(5, Math.round(body.intervalSec)));
+  }
+
+  const cleanUrl = body.url.trim();
+  try {
+    await validateMonitorUrl(cleanUrl);
+  } catch (err) {
+    if (err instanceof SsrfError) {
+      res.status(400).json({ error: err.message });
+      return;
+    }
+    res.status(400).json({ error: 'Invalid monitor URL' });
     return;
   }
 
   const monitor = {
     id: `mon-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
     name: body.name.trim(),
-    url: body.url.trim(),
-    method: (body.method || 'GET').toUpperCase(),
-    intervalSec: Math.max(5, Number(body.intervalSec || 15)),
+    url: cleanUrl,
+    method,
+    intervalSec,
     status: 'up' as const,
     uptime24h: 100,
     avgLatencyMs: 0,
     lastStatusCode: 0,
-    sslDaysRemaining: body.url.startsWith('https://') ? 82 : null,
+    sslDaysRemaining: null,
     lastCheckedAt: new Date().toISOString(),
     checks: [],
   };
 
-  store.uptimeMonitors.push(monitor);
+  // Probe before inserting into store to prevent concurrent DELETE races
   await probeMonitor(monitor);
-  await store.persist();
+
+  if (store.uptimeMonitors.length >= MAX_UPTIME_MONITORS) {
+    res.status(400).json({ error: `Uptime monitor limit reached (max ${MAX_UPTIME_MONITORS})` });
+    return;
+  }
+
+  store.uptimeMonitors.push(monitor);
+  try {
+    await store.persistStrict();
+  } catch (err) {
+    const idx = store.uptimeMonitors.findIndex((m) => m.id === monitor.id);
+    if (idx >= 0) store.uptimeMonitors.splice(idx, 1);
+    throw err;
+  }
   runEngines();
 
   res.status(201).json({ monitor });
@@ -520,8 +805,13 @@ app.delete('/api/uptime/:id', async (req: Request, res: Response) => {
     res.status(404).json({ error: `Monitor not found: ${id}` });
     return;
   }
-  store.uptimeMonitors.splice(idx, 1);
-  await store.persist();
+  const [removed] = store.uptimeMonitors.splice(idx, 1);
+  try {
+    await store.persistStrict();
+  } catch (err) {
+    store.uptimeMonitors.splice(idx, 0, removed);
+    throw err;
+  }
   res.json({ deleted: true });
 });
 
@@ -532,6 +822,16 @@ app.post('/api/uptime/:id/check', async (req: Request, res: Response) => {
     res.status(404).json({ error: `Monitor not found: ${id}` });
     return;
   }
+  try {
+    await validateMonitorUrl(monitor.url);
+  } catch (err) {
+    if (err instanceof SsrfError) {
+      res.status(400).json({ error: err.message });
+      return;
+    }
+    res.status(400).json({ error: 'Invalid monitor URL' });
+    return;
+  }
   await probeMonitor(monitor);
   runEngines();
   res.json({ monitor });
@@ -540,92 +840,13 @@ app.post('/api/uptime/:id/check', async (req: Request, res: Response) => {
 // ---------------------------------------------------------------------------
 // SLOs & Error Budgets
 // ---------------------------------------------------------------------------
-app.get('/api/slos', (_req: Request, res: Response) => {
-  res.json({ slos: evaluateSlos() });
-});
-
-app.post('/api/slos', async (req: Request, res: Response) => {
-  const body = (req.body ?? {}) as Partial<SloConfig>;
-  if (!body.name || !body.service || !body.type || typeof body.targetPercent !== 'number') {
-    res.status(400).json({ error: 'name, service, type, and targetPercent are required' });
-    return;
-  }
-  const newSlo: SloConfig = {
-    id: `slo-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
-    name: body.name.trim(),
-    service: body.service.trim(),
-    type: body.type === 'latency' ? 'latency' : 'availability',
-    targetPercent: Math.min(99.999, Math.max(50, body.targetPercent)),
-    ...(body.type === 'latency' ? { thresholdMs: Number(body.thresholdMs || 250) } : {}),
-    windowDays: Math.max(1, Number(body.windowDays || 30)),
-  };
-
-  store.sloConfigs.push(newSlo);
-  await store.persist();
-  const all = evaluateSlos();
-  const created = all.find((s) => s.id === newSlo.id)!;
-  res.status(201).json({ slo: created });
-});
+registerSloRoutes(app);
 
 // ---------------------------------------------------------------------------
-// Alerts & Alertmanager Webhook
+// Alerts, Rules, Notifications & Alertmanager Webhook
 // ---------------------------------------------------------------------------
-app.get('/api/alerts', (_req: Request, res: Response) => {
-  const incidents = store.incidents;
-  const firing = incidents.filter((i) => i.status === 'firing').length;
-  const acknowledged = incidents.filter((i) => i.status === 'acknowledged').length;
-  const resolved = incidents.filter((i) => i.status === 'resolved').length;
-
-  res.json({
-    incidents,
-    rules: store.alertRules,
-    summary: { firing, acknowledged, resolved },
-  });
-});
-
-app.post('/api/alerts/:id/ack', (req: Request, res: Response) => {
-  const { id } = req.params;
-  const incident = store.incidents.find((i) => i.id === id);
-  if (!incident) {
-    res.status(404).json({ error: `Incident not found: ${id}` });
-    return;
-  }
-  incident.status = 'acknowledged';
-  incident.acknowledgedAt = new Date().toISOString();
-  res.json({ incident });
-});
-
-app.post('/api/alerts/:id/resolve', (req: Request, res: Response) => {
-  const { id } = req.params;
-  const incident = store.incidents.find((i) => i.id === id);
-  if (!incident) {
-    res.status(404).json({ error: `Incident not found: ${id}` });
-    return;
-  }
-  incident.status = 'resolved';
-  incident.resolvedAt = new Date().toISOString();
-  res.json({ incident });
-});
-
-app.post('/api/alert-rules/:id/toggle', async (req: Request, res: Response) => {
-  const { id } = req.params;
-  const rule = store.alertRules.find((r) => r.id === id);
-  if (!rule) {
-    res.status(404).json({ error: `Alert rule not found: ${id}` });
-    return;
-  }
-  const body = (req.body ?? {}) as { enabled?: boolean };
-  rule.enabled = typeof body.enabled === 'boolean' ? body.enabled : !rule.enabled;
-  await store.persist();
-  evaluateAlerts();
-  res.json({ rule });
-});
-
-app.post('/api/alerts/webhook', (req: Request, res: Response) => {
-  const result = ingestAlertmanagerWebhook(req.body);
-  evaluateRca();
-  res.status(200).json({ status: 'ok', ...result });
-});
+registerAlertRoutes(app);
+registerNotificationRoutes(app);
 
 // ---------------------------------------------------------------------------
 // RCA, Chaos Injection, Settings
@@ -635,21 +856,26 @@ app.get('/api/rca', (_req: Request, res: Response) => {
 });
 
 app.post('/api/chaos', (req: Request, res: Response) => {
-  const body = (req.body ?? {}) as { type?: ChaosType | 'clear'; durationSec?: number };
-  const validTypes = new Set([
-    'latency_spike',
-    'error_burst',
-    'redis_outage',
-    'db_saturation',
-    'pod_crashloop',
-    'clear',
-  ]);
-  if (!body.type || !validTypes.has(body.type)) {
+  if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
+    res.status(400).json({ error: 'Request body must be a JSON object' });
+    return;
+  }
+  const body = req.body as { type?: unknown; durationSec?: unknown };
+  if (typeof body.type !== 'string' || !VALID_CHAOS_TYPES.has(body.type)) {
     res.status(400).json({ error: 'Invalid chaos type' });
     return;
   }
 
-  const activeChaos = store.setChaos(body.type, body.durationSec ?? 120);
+  let durationSec = 120;
+  if (body.durationSec !== undefined) {
+    if (typeof body.durationSec !== 'number' || !Number.isFinite(body.durationSec)) {
+      res.status(400).json({ error: 'durationSec must be a finite number (10..3600)' });
+      return;
+    }
+    durationSec = Math.min(3600, Math.max(10, Math.round(body.durationSec)));
+  }
+
+  const activeChaos = store.setChaos(body.type as ChaosType | 'clear', durationSec);
   runSimulationTick();
   runEngines();
 
@@ -657,12 +883,23 @@ app.post('/api/chaos', (req: Request, res: Response) => {
 });
 
 app.post('/api/settings/demo-workload', async (req: Request, res: Response) => {
-  const body = (req.body ?? {}) as { enabled?: boolean };
+  if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
+    res.status(400).json({ error: 'Request body must be a JSON object' });
+    return;
+  }
+  const body = req.body as { enabled?: unknown };
   if (typeof body.enabled !== 'boolean') {
     res.status(400).json({ error: 'Boolean field enabled is required' });
     return;
   }
+  const prevDemo = store.demoWorkloadEnabled;
   store.demoWorkloadEnabled = body.enabled;
+  try {
+    await store.persistStrict();
+  } catch (err) {
+    store.demoWorkloadEnabled = prevDemo;
+    throw err;
+  }
   if (!body.enabled) {
     store.setChaos('clear');
     clearSimulatorEntries();
@@ -672,7 +909,6 @@ app.post('/api/settings/demo-workload', async (req: Request, res: Response) => {
     refreshOtlpServices();
   }
   runEngines();
-  await store.persist();
   res.json({ demoWorkloadEnabled: store.demoWorkloadEnabled });
 });
 
@@ -685,14 +921,18 @@ app.get('/api/backends/status', async (_req: Request, res: Response) => {
 });
 
 app.post('/api/query/promql', async (req: Request, res: Response) => {
-  const body = (req.body ?? {}) as { query?: string };
+  const body = (req.body ?? {}) as { query?: unknown };
+  if (body.query !== undefined && typeof body.query !== 'string') {
+    res.status(400).json({ error: 'query must be a string' });
+    return;
+  }
   const query = String(body.query || 'up').trim();
   const result = await executePromqlQuery(query);
   res.json(result);
 });
 
 // ---------------------------------------------------------------------------
-// MCP Tool Execution Bridge (15 Observability & Control Tools)
+// MCP Tool Execution Bridge (18 Observability & Control Tools)
 // ---------------------------------------------------------------------------
 const MCP_TOOL_CATALOG = [
   { name: 'get_cluster_overview', description: 'Get cluster KPIs, service health, active alerts, and RCA summary' },
@@ -704,6 +944,9 @@ const MCP_TOOL_CATALOG = [
   { name: 'get_service_topology', description: 'Get live microservice dependency graph nodes and edges' },
   { name: 'list_infra_resources', description: 'Inspect VMs, Kubernetes pods, Docker, Redis, Postgres, and Cloud nodes' },
   { name: 'get_kubernetes_overview', description: 'Get Kubernetes cluster summary, namespaces, and nodes/pods/deployments' },
+  { name: 'get_pod_details', description: 'Inspect deep Kubernetes pod spec, containers, conditions, CPU/mem history, alerts, and SLOs' },
+  { name: 'get_pod_logs', description: 'Fetch recent container logs from a Kubernetes pod with level and traceId parsing' },
+  { name: 'get_change_events', description: 'List Kubernetes deployment rollouts, pod restarts, pod crashes, and node NotReady change events' },
   { name: 'get_uptime_status', description: 'Retrieve synthetic HTTP monitor statuses and run optional probe check' },
   { name: 'get_slo_burn_rates', description: 'Evaluate all SLOs, error budgets, and 5m/1h/6h burn rates' },
   { name: 'list_active_alerts', description: 'List firing, acknowledged, and resolved alerts plus alert rules' },
@@ -718,14 +961,24 @@ app.get('/api/mcp/tools', (_req: Request, res: Response) => {
 
 app.post('/api/mcp/execute', async (req: Request, res: Response) => {
   const start = performance.now();
-  const body = (req.body ?? {}) as { tool?: string; args?: Record<string, unknown> };
-  const tool = String(body.tool || '').trim();
-  const args = body.args ?? {};
-
-  if (!tool) {
-    res.status(400).json({ error: 'tool is required' });
+  if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
+    res.status(400).json({ error: 'Request body must be a JSON object' });
     return;
   }
+  const body = req.body as { tool?: unknown; args?: unknown };
+  if (typeof body.tool !== 'string' || body.tool.trim().length === 0) {
+    res.status(400).json({ error: 'tool must be a non-empty string' });
+    return;
+  }
+  if (
+    body.args !== undefined &&
+    (typeof body.args !== 'object' || body.args === null || Array.isArray(body.args))
+  ) {
+    res.status(400).json({ error: 'args must be a JSON object when provided' });
+    return;
+  }
+  const tool = body.tool.trim();
+  const args = (body.args ?? {}) as Record<string, unknown>;
 
   let result: unknown;
   const normalized = tool.toLowerCase().replace(/^pulsegrid_/, '');
@@ -741,7 +994,8 @@ app.post('/api/mcp/execute', async (req: Request, res: Response) => {
     case 'get_metrics':
     case 'query_metrics': {
       const svc = String(args.service || '');
-      const limit = Math.min(120, Math.max(5, Number(args.limit || 30)));
+      const rawLimit = args.limit === undefined ? 30 : Number(args.limit);
+      const limit = Number.isFinite(rawLimit) ? Math.min(120, Math.max(5, Math.round(rawLimit))) : 30;
       result = {
         series: store.metricSeries.slice(-limit),
         services: svc
@@ -754,6 +1008,10 @@ app.post('/api/mcp/execute', async (req: Request, res: Response) => {
     case 'run_promql_query':
     case 'query_promql':
     case 'promql_query': {
+      if (args.query !== undefined && typeof args.query !== 'string') {
+        res.status(400).json({ error: 'args.query must be a string' });
+        return;
+      }
       const query = String(args.query || 'up');
       result = await executePromqlQuery(query);
       break;
@@ -765,7 +1023,8 @@ app.post('/api/mcp/execute', async (req: Request, res: Response) => {
       const severity = String(args.severity || '').toUpperCase();
       const service = String(args.service || '');
       const traceId = String(args.traceId || '');
-      const limit = Math.min(200, Math.max(1, Number(args.limit || 30)));
+      const rawLimit = args.limit === undefined ? 30 : Number(args.limit);
+      const limit = Number.isFinite(rawLimit) ? Math.min(200, Math.max(1, Math.round(rawLimit))) : 30;
       let logs = store.logs;
       if (severity && severity !== 'ALL') logs = logs.filter((l) => l.severity === severity);
       if (service) logs = logs.filter((l) => l.service === service);
@@ -782,9 +1041,11 @@ app.post('/api/mcp/execute', async (req: Request, res: Response) => {
     case 'get_traces':
     case 'list_traces': {
       const service = String(args.service || '');
-      const minDurationMs = Number(args.minDurationMs || 0);
+      const rawMinDuration = args.minDurationMs === undefined ? 0 : Number(args.minDurationMs);
+      const minDurationMs = Number.isFinite(rawMinDuration) && rawMinDuration > 0 ? rawMinDuration : 0;
       const errorsOnly = Boolean(args.errorsOnly);
-      const limit = Math.min(100, Math.max(1, Number(args.limit || 20)));
+      const rawLimit = args.limit === undefined ? 20 : Number(args.limit);
+      const limit = Number.isFinite(rawLimit) ? Math.min(100, Math.max(1, Math.round(rawLimit))) : 20;
       let traces = store.traces;
       if (service) traces = traces.filter((t) => t.services.includes(service));
       if (minDurationMs > 0) traces = traces.filter((t) => t.durationMs >= minDurationMs);
@@ -853,6 +1114,62 @@ app.post('/api/mcp/execute', async (req: Request, res: Response) => {
       };
       break;
     }
+    case 'get_pod_details':
+    case 'pod_details': {
+      const namespace = String(args.namespace || '').trim();
+      const name = String(args.name || '').trim();
+      if (!namespace || !name) {
+        res.status(400).json({ error: 'namespace and name are required' });
+        return;
+      }
+      const detail = getK8sPodDetail(namespace, name);
+      if (!detail) {
+        res.status(404).json({ error: 'Pod not found' });
+        return;
+      }
+      result = detail;
+      break;
+    }
+    case 'get_pod_logs':
+    case 'pod_logs': {
+      if (process.env.K8S_LOGS_ENABLED === 'false') {
+        res.status(403).json({ error: 'K8s pod logs disabled by configuration' });
+        return;
+      }
+      const namespace = String(args.namespace || '').trim();
+      const name = String(args.name || '').trim();
+      if (!namespace || !name) {
+        res.status(400).json({ error: 'namespace and name are required' });
+        return;
+      }
+      const container = args.container ? String(args.container).trim() : undefined;
+      const tailRaw = Number(args.tailLines ?? 200);
+      const tailLines = Math.min(500, Math.max(1, Number.isFinite(tailRaw) ? tailRaw : 200));
+      try {
+        result = await fetchK8sPodLogs({ namespace, name, container, tailLines });
+      } catch (err) {
+        if (err instanceof K8sLogsError) {
+          res.status(err.statusCode).json({ error: err.message });
+          return;
+        }
+        throw err;
+      }
+      break;
+    }
+    case 'get_change_events':
+    case 'change_events': {
+      const sinceMinutesRaw = Number(args.sinceMinutes ?? 0);
+      const since =
+        Number.isFinite(sinceMinutesRaw) && sinceMinutesRaw > 0
+          ? Date.now() - sinceMinutesRaw * 60_000
+          : 0;
+      const namespace = String(args.namespace || '').trim();
+      let events = store.changeEvents;
+      if (since > 0) events = events.filter((ev) => ev.ts >= since);
+      if (namespace) events = events.filter((ev) => ev.namespace === namespace);
+      result = { events };
+      break;
+    }
     case 'get_uptime_status':
     case 'get_uptime':
     case 'list_uptime_monitors':
@@ -861,6 +1178,16 @@ app.post('/api/mcp/execute', async (req: Request, res: Response) => {
       if (monId) {
         const target = store.uptimeMonitors.find((m) => m.id === monId);
         if (target) {
+          try {
+            await validateMonitorUrl(target.url);
+          } catch (err) {
+            if (err instanceof SsrfError) {
+              res.status(400).json({ error: err.message });
+              return;
+            }
+            res.status(400).json({ error: 'Invalid monitor URL' });
+            return;
+          }
           await probeMonitor(target);
           result = { monitor: target };
           break;
@@ -895,20 +1222,39 @@ app.post('/api/mcp/execute', async (req: Request, res: Response) => {
           ? 'resolve'
           : normalized === 'ack_alert'
             ? 'ack'
-            : String(args.action || 'ack');
+            : String(args.action || 'ack').toLowerCase();
+      if (action !== 'ack' && action !== 'resolve') {
+        res.status(400).json({ error: "action must be 'ack' or 'resolve'" });
+        return;
+      }
       const inc = id
         ? store.incidents.find((i) => i.id === id)
         : store.incidents.find((i) => i.status === 'firing');
       if (!inc) {
         result = { updated: false, message: 'No matching alert incident found' };
       } else {
+        const nowIso = new Date().toISOString();
+        const previousStatus = inc.status;
+        if (!Array.isArray(inc.timeline)) inc.timeline = [];
+        const rule = store.alertRules.find((r) => r.id === inc.ruleId);
         if (action === 'resolve') {
           inc.status = 'resolved';
-          inc.resolvedAt = new Date().toISOString();
-        } else {
+          inc.resolvedAt = inc.resolvedAt || nowIso;
+          inc.healthySince = undefined;
+          if (previousStatus !== 'resolved') {
+            inc.timeline.push({ at: nowIso, type: 'resolved', actor: 'mcp', detail: 'Resolved via MCP tool' });
+            alertEvents.emit('lifecycle', { type: 'resolved', incident: inc, rule, previousStatus });
+          }
+        } else if (previousStatus !== 'resolved') {
           inc.status = 'acknowledged';
-          inc.acknowledgedAt = new Date().toISOString();
+          inc.acknowledgedAt = inc.acknowledgedAt || nowIso;
+          inc.acknowledgedBy = inc.acknowledgedBy || 'mcp';
+          if (previousStatus !== 'acknowledged') {
+            inc.timeline.push({ at: nowIso, type: 'acknowledged', actor: 'mcp', detail: 'Acknowledged via MCP tool' });
+            alertEvents.emit('lifecycle', { type: 'acknowledged', incident: inc, rule, previousStatus });
+          }
         }
+        void store.persistAlertsState();
         result = { updated: true, incident: inc };
       }
       break;
@@ -925,9 +1271,20 @@ app.post('/api/mcp/execute', async (req: Request, res: Response) => {
     case 'inject_chaos':
     case 'trigger_chaos':
     case 'chaos': {
-      const type = String(args.type || 'latency_spike') as ChaosType | 'clear';
-      const durationSec = Number(args.durationSec || 120);
-      const activeChaos = store.setChaos(type, durationSec);
+      const rawType = args.type === undefined ? 'latency_spike' : args.type;
+      if (typeof rawType !== 'string' || !VALID_CHAOS_TYPES.has(rawType)) {
+        res.status(400).json({ error: 'Invalid chaos type' });
+        return;
+      }
+      let durationSec = 120;
+      if (args.durationSec !== undefined) {
+        if (typeof args.durationSec !== 'number' || !Number.isFinite(args.durationSec)) {
+          res.status(400).json({ error: 'durationSec must be a finite number (10..3600)' });
+          return;
+        }
+        durationSec = Math.min(3600, Math.max(10, Math.round(args.durationSec)));
+      }
+      const activeChaos = store.setChaos(rawType as ChaosType | 'clear', durationSec);
       runSimulationTick();
       runEngines();
       result = { activeChaos, rca: store.rcaReport };
@@ -945,9 +1302,21 @@ app.post('/api/mcp/execute', async (req: Request, res: Response) => {
       if (!mod) {
         result = { error: `Unknown module: ${modId}` };
       } else {
+        if (args.enabled !== undefined && typeof args.enabled !== 'boolean') {
+          res.status(400).json({ error: 'enabled must be a boolean' });
+          return;
+        }
+        const prevEnabled = mod.enabled;
+        const prevStatus = mod.status;
         mod.enabled = typeof args.enabled === 'boolean' ? args.enabled : !mod.enabled;
         mod.status = store.computeModuleStatus(mod);
-        await store.persist();
+        try {
+          await store.persistStrict();
+        } catch (err) {
+          mod.enabled = prevEnabled;
+          mod.status = prevStatus;
+          throw err;
+        }
         result = { module: mod, generated: generateConfigs() };
       }
       break;
@@ -1006,6 +1375,23 @@ app.use('/v1/{*path}', (req: Request, res: Response) => {
   res.status(404).json({ error: `Not found: ${req.method} ${req.originalUrl}` });
 });
 
+app.get('/metrics', (_req: Request, res: Response) => {
+  const firing = store.incidents.filter((i) => i.status === 'firing').length;
+  const lines = [
+    '# HELP pulsegrid_up PulseGrid control plane health status',
+    '# TYPE pulsegrid_up gauge',
+    'pulsegrid_up 1',
+    `pulsegrid_traces_buffered ${store.traces.length}`,
+    `pulsegrid_logs_buffered ${store.logs.length}`,
+    `pulsegrid_active_alerts ${firing}`,
+    `pulsegrid_k8s_connected ${store.k8sSummary.connected ? 1 : 0}`,
+    `pulsegrid_k8s_pods_total ${store.k8sSummary.cluster.podCount}`,
+    `pulsegrid_k8s_pods_running ${store.k8sSummary.cluster.runningPods}`,
+  ];
+  res.setHeader('Content-Type', 'text/plain; version=0.0.4; charset=utf-8');
+  res.send(`${lines.join('\n')}\n`);
+});
+
 // ---------------------------------------------------------------------------
 // Static SPA Fallback (packages/web/dist)
 // ---------------------------------------------------------------------------
@@ -1016,9 +1402,25 @@ const webIndexPath = path.join(webDistDir, 'index.html');
 if (fs.existsSync(webIndexPath)) {
   app.use(express.static(webDistDir));
   app.get('/{*path}', (_req: Request, res: Response) => {
-    res.sendFile(webIndexPath);
+    res.sendFile('index.html', { root: webDistDir });
   });
 }
+
+// Global 4-argument JSON error middleware (handles Express 5 async rejections cleanly)
+app.use((err: unknown, req: Request, res: Response, _next: NextFunction) => {
+  if (err instanceof SyntaxError && 'body' in err) {
+    res.status(400).json({ error: 'Invalid JSON request body' });
+    return;
+  }
+  if (err instanceof SsrfError) {
+    res.status(err.statusCode).json({ error: err.message });
+    return;
+  }
+  console.error(`[PulseGrid Backend] Unhandled error on ${req.method} ${req.originalUrl}:`, err);
+  if (!res.headersSent) {
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
 
 // ---------------------------------------------------------------------------
 // Bootstrap Telemetry Seed, Collectors & HTTP Server
@@ -1036,20 +1438,76 @@ async function bootstrap(): Promise<void> {
   startWorkloadSimulator();
   startUptimeRunner();
   startExternalBackendPoller();
+  startNotificationDispatcher();
 
   // Keep OTLP service aggregation and metric series synchronized every 5s
-  setInterval(() => {
-    refreshOtlpServices({ recordMetricPoint: !store.demoWorkloadEnabled });
+  const otlpSyncTimer = setInterval(() => {
+    try {
+      refreshOtlpServices({ recordMetricPoint: !store.demoWorkloadEnabled });
+    } catch (err) {
+      console.error('[PulseGrid Backend] OTLP sync error:', err);
+    }
   }, 5000);
 
   // Keep SLOs, Alerts, and RCA synchronized with simulated & OTLP telemetry
-  setInterval(() => {
-    runEngines();
+  const enginesTimer = setInterval(() => {
+    try {
+      runEngines();
+    } catch (err) {
+      console.error('[PulseGrid Backend] Engine tick error:', err);
+    }
   }, 2500);
 
-  app.listen(PORT, () => {
+  const httpServer = app.listen(PORT, () => {
     console.log(`[PulseGrid Backend] Control Plane listening on http://localhost:${PORT}`);
   });
+
+  httpServer.on('error', (err) => {
+    console.error('[PulseGrid Backend] HTTP server error:', err);
+    process.exit(1);
+  });
+
+  let shuttingDown = false;
+  const shutdown = (signal: string) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`[PulseGrid Backend] Received ${signal}, shutting down gracefully...`);
+
+    clearInterval(otlpSyncTimer);
+    clearInterval(enginesTimer);
+    stopHostCollector();
+    stopK8sCollector();
+    stopWorkloadSimulator();
+    stopUptimeRunner();
+    stopExternalBackendPoller();
+    stopNotificationDispatcher();
+    stopSloRecorder();
+
+    for (const client of activeSseClients) {
+      try {
+        client.end();
+      } catch {
+        // ignore closed client
+      }
+    }
+    activeSseClients.clear();
+
+    const forceTimer = setTimeout(() => {
+      process.exit(0);
+    }, 5000);
+    forceTimer.unref();
+
+    httpServer.close(() => {
+      clearTimeout(forceTimer);
+      process.exit(0);
+    });
+  };
+
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+  process.on('SIGINT', () => shutdown('SIGINT'));
 }
 
-void bootstrap();
+bootstrap().catch((err) => {
+  console.error('[PulseGrid Backend] Fatal startup error:', err);
+  process.exit(1);
+});

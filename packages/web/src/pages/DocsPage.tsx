@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import {
   Activity,
   ArrowRight,
+  BellRing,
   BookOpen,
   Bot,
   Database,
@@ -14,6 +15,7 @@ import {
   Terminal,
 } from 'lucide-react';
 import { CodeBlock } from '../components/CodeBlock';
+import { ThemeToggle } from '../components/ThemeToggle';
 
 interface DocSection {
   id: string;
@@ -26,21 +28,28 @@ interface DocSection {
 }
 
 const MCP_TOOLS_REFERENCE = [
-  { name: 'get_platform_overview', args: '{}', desc: 'Retrieve global KPIs, active chaos state, and service summary' },
-  { name: 'list_services_health', args: '{}', desc: 'List all microservices with status, RPS, error rate, and p95 latency' },
+  { name: 'get_system_overview', args: '{}', desc: 'Retrieve global KPIs, active chaos state, and service summary' },
+  { name: 'query_metrics', args: '{ "service": "shoplite-api", "limit": 30 }', desc: 'Fetch time-series RED metrics or run PromQL queries' },
+  { name: 'search_logs', args: '{ "severity": "ERROR", "limit": 50 }', desc: 'Query structured OTLP and container logs by text, severity, service, or traceId' },
+  { name: 'search_traces', args: '{ "service": "shoplite-orders", "errorsOnly": true }', desc: 'Find distributed traces filtered by service, duration, or errors' },
+  { name: 'get_trace_details', args: '{ "traceId": "tr-..." }', desc: 'Fetch full nested span waterfall and correlated logs for a traceId' },
   { name: 'get_service_topology', args: '{}', desc: 'Inspect upstream/downstream dependency edges and edge error rates' },
-  { name: 'query_metrics', args: '{ "service": "checkout-service", "limit": 30 }', desc: 'Fetch time-series RED metrics for a specific service' },
-  { name: 'search_traces', args: '{ "service": "payments-service", "errorsOnly": true }', desc: 'Find distributed traces filtered by service, duration, or errors' },
-  { name: 'get_trace_details', args: '{ "traceId": "tr-..." }', desc: 'Fetch full nested span waterfall and attributes for a traceId' },
-  { name: 'search_logs', args: '{ "severity": "ERROR", "limit": 50 }', desc: 'Query structured logs by text, severity, service, or traceId' },
-  { name: 'list_infra_resources', args: '{ "type": "all" }', desc: 'Inspect live host VM, Kubernetes pods, Docker, Redis, and PostgreSQL' },
-  { name: 'list_uptime_monitors', args: '{}', desc: 'Get synthetic blackbox monitor health, status codes, and latency' },
-  { name: 'run_uptime_check', args: '{ "id": "mon-api" }', desc: 'Trigger an immediate live HTTP probe for a synthetic target' },
+  { name: 'check_uptime_monitors', args: '{}', desc: 'Get synthetic blackbox monitor health, status codes, and latency' },
+  { name: 'trigger_uptime_check', args: '{ "monitorId": "mon-api" }', desc: 'Trigger an immediate live HTTP probe for a synthetic target' },
   { name: 'get_slo_status', args: '{}', desc: 'Inspect SLO error budgets remaining and 5m/1h/6h burn rates' },
-  { name: 'list_active_alerts', args: '{}', desc: 'Retrieve firing/acked/resolved alert incidents and rule statuses' },
-  { name: 'analyze_root_cause', args: '{}', desc: 'Run causal RCA across topology, error bursts, and recent changes' },
-  { name: 'inject_chaos_fault', args: '{ "fault": "latency_spike" }', desc: 'Inject or clear controlled chaos faults for game-day testing' },
+  { name: 'list_alerts', args: '{ "status": "firing" }', desc: 'Retrieve pending/firing/acked/resolved alert incidents and rule statuses' },
+  { name: 'triage_alert', args: '{ "incidentId": "inc-...", "action": "ack" }', desc: 'Acknowledge or resolve an active alert incident with optional note' },
+  { name: 'get_infrastructure_inventory', args: '{ "type": "all" }', desc: 'Inspect live host VM, Kubernetes pods, Docker, Redis, and PostgreSQL' },
+  { name: 'run_root_cause_analysis', args: '{}', desc: 'Run causal RCA across topology, error bursts, and recent changes' },
+  { name: 'toggle_feature_module', args: '{ "moduleId": "mcp", "enabled": true }', desc: 'Enable or disable plug-and-play observability modules dynamically' },
+  { name: 'get_integration_snippet', args: '{ "integrationId": "kubernetes" }', desc: 'Generate install scripts and collector YAML for any integration' },
   { name: 'get_kubernetes_overview', args: '{ "namespace": "shoplite" }', desc: 'Retrieve live Kubernetes cluster summary, nodes, pods, and deployments' },
+  { name: 'get_pod_details', args: '{ "namespace": "shoplite", "name": "shoplite-api-..." }', desc: 'Inspect container states, restarts, conditions, and resource history for a pod' },
+  { name: 'get_pod_logs', args: '{ "namespace": "shoplite", "name": "shoplite-api-...", "tailLines": 100 }', desc: 'Fetch live container logs from a Kubernetes pod with traceId correlation' },
+  { name: 'get_change_events', args: '{ "namespace": "shoplite", "sinceMinutes": 60 }', desc: 'Inspect recent deployments, rollouts, image diffs, and node transitions' },
+  { name: 'list_notification_channels', args: '{}', desc: 'List configured notification channels (masked secrets) and delivery stats' },
+  { name: 'send_test_notification', args: '{ "channelId": "ch-..." }', desc: 'Trigger a live test notification delivery to verify channel credentials' },
+  { name: 'create_silence', args: '{ "name": "Deploy window", "service": "shoplite-api", "durationMinutes": 60 }', desc: 'Create a maintenance silence suppressing outbound alert notifications' },
 ];
 
 export const DocsPage: React.FC = () => {
@@ -117,7 +126,7 @@ helm install pulsegrid pulsegrid/pulsegrid-stack \\
               while enterprise deployments scale out horizontally with ClickHouse columnar shards.
             </p>
             <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-              <div className="rounded-lg border border-white/[0.08] bg-[#09090b] p-4">
+              <div className="rounded-lg border border-white/[0.08] bg-pg-bg p-4">
                 <h4 className="font-mono text-xs font-semibold text-emerald-400">
                   LGTM Profile (Prometheus · Loki · Tempo · Grafana)
                 </h4>
@@ -126,7 +135,7 @@ helm install pulsegrid pulsegrid/pulsegrid-stack \\
                   native PromQL/LogQL/TraceQL compatibility, and S3 object storage backend.
                 </p>
               </div>
-              <div className="rounded-lg border border-white/[0.08] bg-[#09090b] p-4">
+              <div className="rounded-lg border border-white/[0.08] bg-pg-bg p-4">
                 <h4 className="font-mono text-xs font-semibold text-cyan-400">
                   ClickHouse Columnar Profile (Hyper-Scale)
                 </h4>
@@ -256,7 +265,7 @@ curl -s http://localhost:4101/api/config/generated | jq .`}
         - namespace: AWS/EC2
           metric_name: CPUUtilization`}
             />
-            <div className="space-y-4 rounded-xl border border-white/[0.08] bg-[#09090b] p-4">
+            <div className="space-y-4 rounded-xl border border-white/[0.08] bg-pg-bg p-4">
               <h3 className="text-sm font-semibold text-white">
                 Kubernetes: Any Cluster (kind, GKE, EKS, AKS)
               </h3>
@@ -277,7 +286,7 @@ curl -s http://localhost:4101/api/config/generated | jq .`}
                 <code className="text-zinc-300">list</code>, <code className="text-zinc-300">watch</code> on
                 nodes, pods, namespaces, services, events, deployments, replicasets, statefulsets, daemonsets, and jobs).
               </p>
-              <div className="rounded-lg border border-white/[0.06] bg-[#0f1117] px-3 py-2 font-mono text-xs text-emerald-300">
+              <div className="rounded-lg border border-white/[0.06] bg-pg-surface px-3 py-2 font-mono text-xs text-emerald-300">
                 App Pods (:4318) -&gt; OTel Collector DaemonSet -&gt; In-Cluster Control Plane (:4101) [+ Optional Gateway (:4317)]
               </div>
               <CodeBlock
@@ -453,18 +462,124 @@ alertmanager:
         ),
       },
       {
-        id: 'mcp-ai-agents',
+        id: 'alerting-notifications',
         number: '08',
+        title: 'Alerting, Hysteresis & Multi-Channel Notifications',
+        summary: 'Flap-free forSec/resolveAfterSec hysteresis, log pattern rules, 9 notification providers, ${env:VAR} secret templating & Helm secrets.',
+        keywords: ['alerting', 'notifications', 'hysteresis', 'forSec', 'resolveAfterSec', 'logErrorCount', 'logPatternCount', 'slack', 'teams', 'discord', 'telegram', 'pagerduty', 'opsgenie', 'smtp', 'webhook', 'silence', 'existingSecret', 'secretEnv'],
+        icon: BellRing,
+        content: (
+          <div className="space-y-5">
+            <p className="text-sm leading-relaxed text-zinc-300">
+              PulseGrid evaluates 12 real-time alert metrics — including HTTP error rates, P95
+              latency, throughput, CPU/memory saturation, SLO burn rates, synthetic uptime,
+              Kubernetes pod CrashLoopBackOff/restarts/node readiness, and log-based rules (
+              <code className="rounded bg-white/[0.06] px-1.5 py-0.5 font-mono text-cyan-300">
+                logErrorCount
+              </code>{' '}
+              and{' '}
+              <code className="rounded bg-white/[0.06] px-1.5 py-0.5 font-mono text-cyan-300">
+                logPatternCount
+              </code>
+              ) — with full hysteresis state transitions (
+              <code className="text-amber-300">pending</code> →{' '}
+              <code className="text-rose-300">firing</code> →{' '}
+              <code className="text-emerald-300">resolved</code>).
+            </p>
+
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+              <div className="rounded-lg border border-white/[0.08] bg-pg-bg p-4 space-y-1.5">
+                <h4 className="font-mono text-xs font-semibold text-amber-400">
+                  Hysteresis (forSec &amp; resolveAfterSec)
+                </h4>
+                <p className="text-xs leading-relaxed text-zinc-400">
+                  When a threshold breaches, the incident enters{' '}
+                  <code className="text-amber-300">pending</code> and only promotes to{' '}
+                  <code className="text-rose-300">firing</code> (and dispatches notifications)
+                  after staying breached for <code className="text-cyan-300">forSec</code>{' '}
+                  seconds. Recovery requires staying healthy for{' '}
+                  <code className="text-cyan-300">resolveAfterSec</code> seconds, preventing
+                  noisy alert flapping.
+                </p>
+              </div>
+              <div className="rounded-lg border border-white/[0.08] bg-pg-bg p-4 space-y-1.5">
+                <h4 className="font-mono text-xs font-semibold text-emerald-400">
+                  9 Notification Providers &amp; Routing
+                </h4>
+                <p className="text-xs leading-relaxed text-zinc-400">
+                  Built-in adapters for <strong>Slack</strong>, <strong>Microsoft Teams</strong>,{' '}
+                  <strong>Discord</strong>, <strong>Google Chat</strong>, <strong>Telegram</strong>,{' '}
+                  <strong>PagerDuty</strong>, <strong>Opsgenie</strong>, <strong>Email (SMTP)</strong>,
+                  and <strong>Signed Webhooks</strong> (HMAC-SHA256). Route by severity, service,
+                  or rule ID and suppress noise with maintenance-window silences.
+                </p>
+              </div>
+            </div>
+
+            <CodeBlock
+              title="Secret Substitution (${env:VAR_NAME}) & Log Pattern Alert Rule"
+              language="json"
+              code={`{
+  "rule": {
+    "name": "ShopLite OOM / Connection Refused Logs",
+    "service": "shoplite-api",
+    "metric": "logPatternCount",
+    "pattern": "ECONNREFUSED|OutOfMemoryError",
+    "condition": ">=",
+    "threshold": 3,
+    "windowSec": 120,
+    "forSec": 30,
+    "resolveAfterSec": 90,
+    "severity": "critical"
+  },
+  "channel": {
+    "name": "SRE Slack Escalations",
+    "type": "slack",
+    "config": {
+      "webhookUrl": "\${env:SLACK_WEBHOOK_URL}",
+      "channel": "#sre-alerts"
+    }
+  }
+}`}
+            />
+
+            <CodeBlock
+              title="Helm values.yaml — notifications.existingSecret & secretEnv"
+              language="yaml"
+              code={`notifications:
+  # Reference a pre-created Kubernetes Secret holding webhook URLs & API keys
+  existingSecret: "pulsegrid-notification-secrets"
+  # Or map non-sensitive / secret env keys into the Control Plane pod
+  secretEnv:
+    SLACK_WEBHOOK_URL:
+      secretKeyRef:
+        name: pulsegrid-notification-secrets
+        key: SLACK_WEBHOOK_URL
+    PAGERDUTY_ROUTING_KEY:
+      secretKeyRef:
+        name: pulsegrid-notification-secrets
+        key: PAGERDUTY_ROUTING_KEY`}
+            />
+          </div>
+        ),
+      },
+      {
+        id: 'mcp-ai-agents',
+        number: '09',
         title: 'MCP Server for AI Agents',
-        summary: 'Copyable JSON configs for Antigravity, Claude Desktop, Cursor, and Windsurf + complete 15-tool reference.',
-        keywords: ['mcp', 'ai', 'agent', 'antigravity', 'claude', 'cursor', 'windsurf', 'tools'],
+        summary: 'Copyable JSON configs for Antigravity, Claude Desktop, Cursor, and Windsurf + complete 22-tool reference.',
+        keywords: ['mcp', 'ai', 'agent', 'antigravity', 'claude', 'cursor', 'windsurf', 'tools', 'notifications', 'silence'],
         icon: Bot,
         content: (
           <div className="space-y-5">
             <p className="text-sm leading-relaxed text-zinc-300">
-              PulseGrid ships a dedicated Model Context Protocol (MCP) server exposing 15 live
-              observability tools so AI coding &amp; SRE agents can query metrics, inspect traces,
-              read correlated logs, check SLO burn rates, and execute causal RCA directly.
+              PulseGrid ships a dedicated Model Context Protocol (MCP) server exposing 22 live
+              observability &amp; notification tools — including{' '}
+              <code className="text-cyan-300">list_notification_channels</code>,{' '}
+              <code className="text-cyan-300">send_test_notification</code>, and{' '}
+              <code className="text-cyan-300">create_silence</code> — so AI coding &amp; SRE
+              agents can query metrics, inspect traces, read correlated logs, triage alerts,
+              silence maintenance windows, and execute causal RCA directly.
             </p>
             <CodeBlock
               title="Antigravity / Claude Desktop / Cursor / Windsurf MCP Config (mcp_config.json)"
@@ -483,10 +598,10 @@ alertmanager:
   }
 }`}
             />
-            <div className="overflow-x-auto rounded-xl border border-white/[0.08] bg-[#09090b]">
+            <div className="overflow-x-auto rounded-xl border border-white/[0.08] bg-pg-bg">
               <table className="w-full text-left text-xs">
                 <thead>
-                  <tr className="border-b border-white/[0.08] bg-[#0f1117] text-zinc-400">
+                  <tr className="border-b border-white/[0.08] bg-pg-surface text-zinc-400">
                     <th className="px-3.5 py-2.5 font-semibold">#</th>
                     <th className="px-3.5 py-2.5 font-semibold">Tool Name</th>
                     <th className="px-3.5 py-2.5 font-semibold">Sample Arguments</th>
@@ -526,9 +641,9 @@ alertmanager:
   }, [query, sections]);
 
   return (
-    <div className="min-h-screen bg-[#09090b] text-zinc-100">
+    <div className="min-h-screen bg-pg-bg text-zinc-100">
       {/* Header */}
-      <header className="sticky top-0 z-40 border-b border-white/[0.08] bg-[#09090b]/90 backdrop-blur-md">
+      <header className="sticky top-0 z-40 border-b border-white/[0.08] bg-pg-bg/90 backdrop-blur-md">
         <div className="mx-auto flex max-w-7xl items-center justify-between px-4 py-3 sm:px-6">
           <div className="flex items-center gap-4">
             <Link to="/" className="flex items-center gap-2">
@@ -545,6 +660,7 @@ alertmanager:
           </div>
 
           <div className="flex items-center gap-2.5">
+            <ThemeToggle compact />
             <Link
               to="/console/mcp"
               className="hidden rounded-lg border border-white/10 px-3 py-1.5 text-xs font-medium text-zinc-300 hover:border-white/25 hover:text-white sm:inline-flex"
@@ -572,14 +688,14 @@ alertmanager:
                 type="text"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Filter 8 doc sections..."
-                className="w-full rounded-lg border border-white/10 bg-[#0f1117] py-2 pl-8 pr-3 text-xs text-zinc-100 placeholder-zinc-500 outline-none focus:border-emerald-500/50"
+                placeholder="Filter 9 doc sections..."
+                className="w-full rounded-lg border border-white/10 bg-pg-surface py-2 pl-8 pr-3 text-xs text-zinc-100 placeholder-zinc-500 outline-none focus:border-emerald-500/50"
               />
             </div>
 
-            <nav className="space-y-1 rounded-xl border border-white/[0.08] bg-[#0f1117] p-2">
+            <nav className="space-y-1 rounded-xl border border-white/[0.08] bg-pg-surface p-2">
               <div className="px-2.5 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
-                Table of Contents ({filteredSections.length}/8)
+                Table of Contents ({filteredSections.length}/9)
               </div>
               {filteredSections.map((sec) => {
                 const Icon = sec.icon;
@@ -608,7 +724,7 @@ alertmanager:
 
         {/* Main Content */}
         <main className="space-y-10 lg:col-span-9">
-          <div className="rounded-xl border border-white/[0.08] bg-[#0f1117] p-6">
+          <div className="rounded-xl border border-white/[0.08] bg-pg-surface p-6">
             <h1 className="text-2xl font-bold tracking-tight text-white sm:text-3xl">
               PulseGrid Documentation &amp; Integration Reference
             </h1>
@@ -619,7 +735,7 @@ alertmanager:
           </div>
 
           {filteredSections.length === 0 ? (
-            <div className="rounded-xl border border-white/[0.08] bg-[#0f1117] p-12 text-center text-sm text-zinc-400">
+            <div className="rounded-xl border border-white/[0.08] bg-pg-surface p-12 text-center text-sm text-zinc-400">
               No documentation sections match <span className="font-mono text-white">"{query}"</span>.
             </div>
           ) : (
@@ -629,7 +745,7 @@ alertmanager:
                 <section
                   key={sec.id}
                   id={sec.id}
-                  className="scroll-mt-20 rounded-xl border border-white/[0.08] bg-[#0f1117] p-6"
+                  className="scroll-mt-20 rounded-xl border border-white/[0.08] bg-pg-surface p-6"
                 >
                   <div className="mb-4 flex items-start gap-3 border-b border-white/[0.07] pb-4">
                     <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-emerald-500/30 bg-emerald-500/10 text-emerald-400">

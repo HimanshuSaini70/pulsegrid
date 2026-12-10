@@ -13,13 +13,15 @@ export const ModulesPage: React.FC = () => {
   const [config, setConfig] = useState<GeneratedConfigs | null>(null);
   const [activeTab, setActiveTab] = useState<ConfigTab>('docker');
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
   const loadConfig = useCallback(async () => {
     try {
       const data = await api.getGeneratedConfig();
       setConfig(data);
-    } catch {
-      // ignore if backend unavailable
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to load generated configuration');
     }
   }, []);
 
@@ -30,9 +32,12 @@ export const ModulesPage: React.FC = () => {
 
   const handleToggle = async (id: string, current: boolean) => {
     setBusyId(id);
+    setError(null);
     try {
       await toggleModule(id, !current);
       await loadConfig();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to toggle module');
     } finally {
       setBusyId(null);
     }
@@ -112,7 +117,7 @@ export const ModulesPage: React.FC = () => {
             refreshModules();
             loadConfig();
           }}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#0f1117] px-3 py-1.5 text-xs font-medium text-zinc-200 hover:border-white/25"
+          className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-pg-surface px-3 py-1.5 text-xs font-medium text-zinc-200 hover:border-white/25"
         >
           <RefreshCw className="h-3.5 w-3.5" />
           <span>Refresh</span>
@@ -120,14 +125,19 @@ export const ModulesPage: React.FC = () => {
       </div>
 
       {/* 10 Module Toggle Grid */}
+      {error && (
+        <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-2.5 text-xs text-red-300">
+          {error}
+        </div>
+      )}
       <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 xl:grid-cols-3">
         {modules.map((mod) => (
           <div
             key={mod.id}
             className={`flex flex-col justify-between rounded-xl border p-4 transition ${
               mod.enabled
-                ? 'border-emerald-500/30 bg-[#0f1117]'
-                : 'border-white/[0.07] bg-[#09090b] opacity-80'
+                ? 'border-emerald-500/30 bg-pg-surface'
+                : 'border-white/[0.07] bg-pg-bg opacity-80'
             }`}
           >
             <div>
@@ -181,7 +191,7 @@ export const ModulesPage: React.FC = () => {
       </div>
 
       {/* Live Generated Config Tabs */}
-      <div className="rounded-xl border border-white/[0.08] bg-[#0f1117] p-4">
+      <div className="rounded-xl border border-white/[0.08] bg-pg-surface p-4">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="text-sm font-semibold text-white">Live Generated Deployment Manifests</h2>
@@ -192,7 +202,7 @@ export const ModulesPage: React.FC = () => {
                 : ''}
             </p>
           </div>
-          <div className="flex flex-wrap gap-1.5 rounded-lg border border-white/[0.08] bg-[#09090b] p-1">
+          <div className="flex flex-wrap gap-1.5 rounded-lg border border-white/[0.08] bg-pg-bg p-1">
             {(
               [
                 { id: 'docker', label: 'Docker Compose CLI' },

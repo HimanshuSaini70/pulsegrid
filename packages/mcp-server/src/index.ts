@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-import express, { type Request, type Response } from 'express';
+import crypto from 'node:crypto';
+import express, { type NextFunction, type Request, type Response } from 'express';
 import cors from 'cors';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
@@ -77,10 +78,51 @@ async function startStdioServer(): Promise<void> {
   );
 }
 
+function timingSafeEquals(a: string, b: string): boolean {
+  const bufA = Buffer.from(a, 'utf-8');
+  const bufB = Buffer.from(b, 'utf-8');
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+function mcpAuthMiddleware(req: Request, res: Response, next: NextFunction): void {
+  const expected = process.env.PULSEGRID_API_TOKEN?.trim();
+  if (!expected) {
+    next();
+    return;
+  }
+  if (req.method === 'OPTIONS' || req.path === '/health') {
+    next();
+    return;
+  }
+  const authHeader = req.headers.authorization;
+  const match = typeof authHeader === 'string' ? /^Bearer\s+(.+)$/i.exec(authHeader.trim()) : null;
+  const provided = match?.[1]?.trim();
+  if (provided && timingSafeEquals(provided, expected)) {
+    next();
+    return;
+  }
+  if (req.path === '/mcp') {
+    res.status(401).json({
+      jsonrpc: '2.0',
+      error: { code: -32001, message: 'Unauthorized' },
+      id: null,
+    });
+    return;
+  }
+  res.status(401).json({ error: 'unauthorized' });
+}
+
 async function startHttpServer(port: number): Promise<void> {
   const app = express();
-  app.use(cors());
+  const corsOrigins = process.env.PULSEGRID_CORS_ORIGINS
+    ? process.env.PULSEGRID_CORS_ORIGINS.split(',')
+        .map((s) => s.trim())
+        .filter(Boolean)
+    : null;
+  app.use(cors({ origin: corsOrigins && corsOrigins.length > 0 ? corsOrigins : true }));
   app.use(express.json({ limit: '2mb' }));
+  app.use(mcpAuthMiddleware);
 
   app.get('/health', (_req: Request, res: Response) => {
     res.json({
@@ -116,8 +158,12 @@ async function startHttpServer(port: number): Promise<void> {
     });
 
     res.on('close', () => {
-      void transport.close();
-      void server.close();
+      transport.close().catch((err) => {
+        console.error('[pulsegrid-mcp] Error closing transport:', err);
+      });
+      server.close().catch((err) => {
+        console.error('[pulsegrid-mcp] Error closing MCP server:', err);
+      });
     });
 
     try {
@@ -172,8 +218,16 @@ async function startHttpServer(port: number): Promise<void> {
     );
   });
 
+  httpServer.on('error', (err) => {
+    console.error('[pulsegrid-mcp] HTTP server error:', err);
+    process.exit(1);
+  });
+
   const shutdown = () => {
+    const timer = setTimeout(() => process.exit(0), 5000);
+    timer.unref();
     httpServer.close(() => {
+      clearTimeout(timer);
       process.exit(0);
     });
   };

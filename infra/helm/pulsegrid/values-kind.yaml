@@ -3,6 +3,7 @@
 # (in-cluster Control Plane + optional host OTel gateway at 172.18.0.1:4317).
 
 clusterName: kind-local
+publicUrl: "http://localhost:30410"
 
 integrations:
   kubernetes: true
@@ -10,6 +11,8 @@ integrations:
 
 controlPlane:
   enabled: true
+  image:
+    tag: "latest"
   service:
     type: NodePort
     nodePort: 30410
@@ -26,6 +29,8 @@ controlPlane:
 
 mcpServer:
   enabled: true
+  image:
+    tag: "latest"
   service:
     type: NodePort
     nodePort: 30412
@@ -43,8 +48,15 @@ otelCollector:
   containerLogs:
     includeNamespaces:
       - pulsegrid-system
+      - shoplite
+    excludePodGlobs:
+      - "*shoplite-api*"
+      - "*shoplite-orders*"
   gateway:
     endpoint: "172.18.0.1:4317"
+    tlsInsecure: true
+  kubelet:
+    insecureSkipVerify: true
   resources:
     requests:
       cpu: 50m

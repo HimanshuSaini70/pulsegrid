@@ -5,6 +5,7 @@ namespace: shoplite
 
 resources:
   - namespace.yaml
+  - secret.yaml
   - postgres.yaml
   - redis.yaml
   - api.yaml

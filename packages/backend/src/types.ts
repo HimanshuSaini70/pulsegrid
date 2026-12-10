@@ -100,6 +100,98 @@ export interface K8sSummary {
   lastSyncAt: string | null;
 }
 
+export type ChangeEventType = 'deployment' | 'pod_restart' | 'pod_crash' | 'node_not_ready';
+
+export interface ChangeEvent {
+  id: string;
+  ts: number;
+  type: ChangeEventType;
+  namespace?: string;
+  name: string;
+  summary: string;
+  details: Record<string, string | number>;
+}
+
+export interface K8sHistoryPoint {
+  ts: number;
+  cpuMillicores: number;
+  memoryMi: number;
+}
+
+export interface K8sPodCondition {
+  type: string;
+  status: string;
+  reason?: string;
+  message?: string;
+  lastTransitionTime?: string;
+}
+
+export interface K8sPodContainerDetail {
+  name: string;
+  image: string;
+  ready: boolean;
+  restartCount: number;
+  state: 'running' | 'waiting' | 'terminated';
+  stateReason?: string;
+  lastTerminationReason?: string;
+  cpuRequest?: string;
+  cpuLimit?: string;
+  memoryRequest?: string;
+  memoryLimit?: string;
+  ports: number[];
+}
+
+export interface K8sPodDetailResponse {
+  resource: InfraResource;
+  pod: {
+    namespace: string;
+    name: string;
+    node: string;
+    podIP: string;
+    phase: string;
+    qosClass: string;
+    startTime: string;
+    serviceAccount: string;
+    labels: Record<string, string>;
+    ownerKind: string;
+    ownerName: string;
+    conditions: K8sPodCondition[];
+    containers: K8sPodContainerDetail[];
+  };
+  serviceName: string | null;
+  history: K8sHistoryPoint[];
+  relatedAlerts: AlertIncident[];
+  relatedSlos: Array<{ id: string; name: string; status: string }>;
+}
+
+export interface K8sPodEventItem {
+  type: 'Normal' | 'Warning';
+  reason: string;
+  message: string;
+  count: number;
+  firstSeen: string;
+  lastSeen: string;
+  source: string;
+}
+
+export interface LogLine {
+  ts: string;
+  line: string;
+  level: 'ERROR' | 'WARN' | 'INFO' | 'DEBUG' | 'UNKNOWN';
+  traceId?: string;
+  json?: Record<string, unknown>;
+}
+
+export interface LogPatternSummary {
+  pattern: string;
+  count: number;
+  severity: LogSeverity;
+  services: string[];
+  firstSeen: string;
+  lastSeen: string;
+  sample: string;
+}
+
 export interface InfraSummary {
   total: number;
   healthy: number;
@@ -185,7 +277,7 @@ export interface LogEntry {
   traceId?: string;
   spanId?: string;
   message: string;
-  source: 'otlp' | 'system' | 'simulator';
+  source: 'otlp' | 'container' | 'synthetic' | 'system' | 'simulator';
   attributes: Record<string, unknown>;
 }
 
@@ -242,27 +334,55 @@ export interface SloStatus extends SloConfig {
 }
 
 export type AlertSeverity = 'critical' | 'warning' | 'info';
-export type AlertStatus = 'firing' | 'acknowledged' | 'resolved';
+export type AlertStatus = 'pending' | 'firing' | 'acknowledged' | 'resolved';
+export type AlertCondition = '>' | '>=' | '<' | '<=' | '==';
+export type AlertMetric =
+  | 'errorRate'
+  | 'p95Ms'
+  | 'cpuPercent'
+  | 'memoryPercent'
+  | 'uptimeDown'
+  | 'burnRate'
+  | 'k8sPodCrashLoop'
+  | 'k8sNodeNotReady'
+  | 'logErrorCount'
+  | 'logPatternCount'
+  | 'rps'
+  | 'k8sPodRestarts';
 
 export interface AlertRule {
   id: string;
   name: string;
   service: string;
-  metric:
-    | 'errorRate'
-    | 'p95Ms'
-    | 'cpuPercent'
-    | 'memoryPercent'
-    | 'uptimeDown'
-    | 'burnRate'
-    | 'k8sPodCrashLoop'
-    | 'k8sNodeNotReady';
-  condition: '>' | '>=' | '<';
+  metric: AlertMetric;
+  condition: AlertCondition;
   threshold: number;
   severity: AlertSeverity;
   enabled: boolean;
   description: string;
   windowSec: number;
+  forSec?: number;
+  resolveAfterSec?: number;
+  pattern?: string;
+  labels?: Record<string, string>;
+  channelIds?: string[];
+  isBuiltin?: boolean;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface AlertNote {
+  id: string;
+  author: string;
+  text: string;
+  at: string;
+}
+
+export interface AlertTimelineEntry {
+  at: string;
+  type: string;
+  actor?: string;
+  detail: string;
 }
 
 export interface AlertIncident {
@@ -276,8 +396,16 @@ export interface AlertIncident {
   value: number;
   threshold: number;
   firedAt: string;
+  pendingSince?: string;
+  healthySince?: string;
   acknowledgedAt?: string;
+  acknowledgedBy?: string;
   resolvedAt?: string;
+  assignedTo?: string;
+  silenced?: boolean;
+  notes?: AlertNote[];
+  timeline?: AlertTimelineEntry[];
+  ruleSnapshot?: Partial<AlertRule>;
   labels: Record<string, string>;
 }
 

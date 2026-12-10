@@ -1,12 +1,13 @@
 {{- $createControlPlaneRBAC := and .Values.controlPlane.enabled .Values.controlPlane.serviceAccount.create -}}
 {{- $createCollectorRBAC := and .Values.otelCollector.enabled .Values.otelCollector.serviceAccount.create -}}
-{{- if or $createControlPlaneRBAC $createCollectorRBAC }}
+{{- if $createControlPlaneRBAC }}
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
-  name: {{ include "pulsegrid.clusterRoleName" . }}
+  name: {{ include "pulsegrid.controlPlaneClusterRoleName" . }}
   labels:
     {{- include "pulsegrid.labels" . | nindent 4 }}
+    app.kubernetes.io/component: control-plane
 rules:
   - apiGroups: [""]
     resources:
@@ -15,18 +16,38 @@ rules:
       - nodes/proxy
       - nodes/stats
       - namespaces
-      - services
       - events
     verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources:
+      - pods/log
+    verbs: ["get"]
   - apiGroups: ["apps"]
     resources:
       - deployments
-      - replicasets
-      - statefulsets
-      - daemonsets
     verbs: ["get", "list", "watch"]
-  - apiGroups: ["batch"]
+{{- end }}
+{{- if $createCollectorRBAC }}
+{{- if $createControlPlaneRBAC }}
+---
+{{- end }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "pulsegrid.otelCollectorClusterRoleName" . }}
+  labels:
+    {{- include "pulsegrid.labels" . | nindent 4 }}
+    app.kubernetes.io/component: otel-collector
+rules:
+  - apiGroups: [""]
     resources:
-      - jobs
+      - pods
+      - nodes
+      - nodes/stats
+      - namespaces
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["apps"]
+    resources:
+      - replicasets
     verbs: ["get", "list", "watch"]
 {{- end }}

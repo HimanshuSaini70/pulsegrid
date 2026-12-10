@@ -11,6 +11,7 @@
   "scripts": {
     "dev": "node scripts/dev.mjs",
     "build": "npm --workspace=packages/backend run build && npm --workspace=packages/mcp-server run build && npm --workspace=packages/web run build",
+    "test": "npm --workspace=packages/backend run test && npm --workspace=packages/mcp-server run test",
     "start": "node scripts/start.mjs",
     "cli": "node cli/pulsegrid.mjs"
   },

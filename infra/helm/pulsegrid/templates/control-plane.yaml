@@ -18,7 +18,7 @@ metadata:
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
-  name: {{ include "pulsegrid.clusterRoleName" . }}
+  name: {{ include "pulsegrid.controlPlaneClusterRoleName" . }}
 subjects:
   - kind: ServiceAccount
     name: {{ include "pulsegrid.controlPlaneServiceAccountName" . }}
@@ -56,7 +56,7 @@ data:
         "ebpfBeyla": {{ .Values.integrations.ebpfBeyla }}
       }
     }
-{{- if .Values.controlPlane.persistence.enabled }}
+{{ if .Values.controlPlane.persistence.enabled }}
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
@@ -85,6 +85,10 @@ metadata:
     app.kubernetes.io/component: control-plane
 spec:
   replicas: {{ .Values.controlPlane.replicaCount }}
+  {{- if .Values.controlPlane.persistence.enabled }}
+  strategy:
+    type: Recreate
+  {{- end }}
   selector:
     matchLabels:
       app.kubernetes.io/name: {{ include "pulsegrid.name" . }}
@@ -97,7 +101,12 @@ spec:
     spec:
       serviceAccountName: {{ include "pulsegrid.controlPlaneServiceAccountName" . }}
       securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
         fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
@@ -106,6 +115,11 @@ spec:
         - name: control-plane
           image: "{{ .Values.controlPlane.image.repository }}:{{ .Values.controlPlane.image.tag }}"
           imagePullPolicy: {{ .Values.controlPlane.image.pullPolicy }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
           ports:
             - name: api
               containerPort: {{ .Values.controlPlane.service.apiPort }}
@@ -114,20 +128,45 @@ spec:
               value: {{ .Values.controlPlane.service.apiPort | quote }}
             - name: DATA_DIR
               value: "/data"
+            - name: BOOTSTRAP_CONFIG_PATH
+              value: "/etc/pulsegrid/bootstrap-config.json"
             - name: WEB_DIST_DIR
               value: "/app/packages/web/dist"
             - name: CLUSTER_NAME
               value: {{ .Values.clusterName | default "" | quote }}
+            {{- if .Values.publicUrl }}
+            - name: PULSEGRID_PUBLIC_URL
+              value: {{ .Values.publicUrl | quote }}
+            {{- end }}
             - name: K8S_COLLECTOR
               value: {{ index .Values.controlPlane.env "K8S_COLLECTOR" | default "auto" | quote }}
+            - name: K8S_LOGS_ENABLED
+              value: {{ .Values.k8sLogs.enabled | quote }}
+            {{- if or .Values.auth.existingSecret .Values.auth.token }}
+            - name: PULSEGRID_API_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.auth.existingSecret | default (printf "%s-auth" (include "pulsegrid.fullname" .)) }}
+                  key: {{ .Values.auth.secretKey | default "api-token" }}
+            {{- end }}
             - name: MCP_HEALTH_URL
               value: "http://{{ include "pulsegrid.fullname" . }}-mcp-server:{{ .Values.mcpServer.service.port }}/health"
             {{- range $k, $v := .Values.controlPlane.env }}
-            {{- if and (ne $k "PORT") (ne $k "DATA_DIR") (ne $k "WEB_DIST_DIR") (ne $k "CLUSTER_NAME") (ne $k "K8S_COLLECTOR") (ne $k "MCP_HEALTH_URL") }}
+            {{- if and (ne $k "PORT") (ne $k "DATA_DIR") (ne $k "BOOTSTRAP_CONFIG_PATH") (ne $k "WEB_DIST_DIR") (ne $k "CLUSTER_NAME") (ne $k "K8S_COLLECTOR") (ne $k "K8S_LOGS_ENABLED") (ne $k "PULSEGRID_API_TOKEN") (ne $k "MCP_HEALTH_URL") (or (not $.Values.publicUrl) (ne $k "PULSEGRID_PUBLIC_URL")) }}
             - name: {{ $k }}
               value: {{ $v | quote }}
             {{- end }}
             {{- end }}
+            - name: PULSEGRID_MODULE_METRICS
+              value: {{ .Values.modules.metrics | quote }}
+            - name: PULSEGRID_MODULE_LOGS
+              value: {{ .Values.modules.logs | quote }}
+            - name: PULSEGRID_MODULE_TRACING
+              value: {{ .Values.modules.tracing | quote }}
+            - name: PULSEGRID_MODULE_MCP
+              value: {{ .Values.modules.mcp | quote }}
+            - name: PULSEGRID_MODULE_GRAFANA
+              value: {{ .Values.modules.grafana | quote }}
             - name: PULSEGRID_MODULE_SLO
               value: {{ .Values.modules.slo | quote }}
             - name: PULSEGRID_MODULE_ALERTS
@@ -138,12 +177,20 @@ spec:
               value: {{ .Values.modules.ebpf | quote }}
             - name: PULSEGRID_MODULE_CLICKHOUSE
               value: {{ .Values.modules.clickhouse | quote }}
+          {{- if or .Values.notifications.existingSecret .Values.notifications.secretEnv }}
+          envFrom:
+            - secretRef:
+                name: {{ .Values.notifications.existingSecret | default (printf "%s-notifications" (include "pulsegrid.fullname" .)) }}
+          {{- end }}
           volumeMounts:
             - name: data
               mountPath: /data
+            - name: tmp
+              mountPath: /tmp
             - name: modules-config
-              mountPath: /app/data/config.json
+              mountPath: /etc/pulsegrid/bootstrap-config.json
               subPath: config.json
+              readOnly: true
           livenessProbe:
             httpGet:
               path: /api/health
@@ -166,6 +213,8 @@ spec:
           {{- else }}
           emptyDir: {}
           {{- end }}
+        - name: tmp
+          emptyDir: {}
         - name: modules-config
           configMap:
             name: {{ include "pulsegrid.fullname" . }}-modules-config
@@ -228,5 +277,35 @@ spec:
       {{- if .Values.controlPlane.ingress.host }}
       host: {{ .Values.controlPlane.ingress.host | quote }}
       {{- end }}
+{{- end }}
+{{- if and .Values.auth.token (not .Values.auth.existingSecret) }}
+
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ include "pulsegrid.fullname" . }}-auth
+  labels:
+    {{- include "pulsegrid.labels" . | nindent 4 }}
+    app.kubernetes.io/component: control-plane
+type: Opaque
+stringData:
+  {{ .Values.auth.secretKey | default "api-token" }}: {{ .Values.auth.token | quote }}
+{{- end }}
+{{- if and .Values.notifications.secretEnv (not .Values.notifications.existingSecret) }}
+
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ include "pulsegrid.fullname" . }}-notifications
+  labels:
+    {{- include "pulsegrid.labels" . | nindent 4 }}
+    app.kubernetes.io/component: control-plane
+type: Opaque
+stringData:
+  {{- range $k, $v := .Values.notifications.secretEnv }}
+  {{ $k }}: {{ $v | quote }}
+  {{- end }}
 {{- end }}
 {{- end }}

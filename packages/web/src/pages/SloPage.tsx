@@ -1,167 +1,499 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, Plus, RefreshCw, Target, X } from 'lucide-react';
-import { api } from '../api/client';
+import { useSearchParams } from 'react-router-dom';
+import {
+  AlertTriangle,
+  ArrowUpRight,
+  Clock,
+  Info,
+  Plus,
+  RefreshCw,
+  ShieldAlert,
+  Target,
+  Terminal,
+} from 'lucide-react';
 import { Badge } from '../components/Badge';
-import { usePulseGrid } from '../context/PulseGridContext';
-import type { SloStatus } from '../types';
+import {
+  getSlo,
+  listSloServices,
+  listSlos,
+  type SloHealthStatus,
+  type SloServiceSummary,
+  type SloStatus,
+} from '../components/slo/api';
+import { SloDetailPanel } from '../components/slo/SloDetailPanel';
+import { SloWizardModal } from '../components/slo/SloWizardModal';
+import {
+  BURN_RATE_WINDOWS,
+  formatBurnRate,
+  formatHoursToExhaustion,
+  formatInt,
+  getBurnRateTextClass,
+  getBurnRateValue,
+  getPolicyBarClass,
+  getPolicyTextClass,
+} from '../components/slo/sloUtils';
 import { fmt } from '../utils/format';
 
+type StatusFilter = 'all' | SloHealthStatus | 'paging';
+
+function statusBadgeMeta(status: SloHealthStatus): {
+  badgeStatus: string;
+  label: string;
+  pulse: boolean;
+} {
+  switch (status) {
+    case 'healthy':
+      return { badgeStatus: 'healthy', label: 'HEALTHY', pulse: false };
+    case 'at_risk':
+      return { badgeStatus: 'warning', label: 'AT RISK', pulse: false };
+    case 'breaching':
+      return { badgeStatus: 'critical', label: 'BREACHING', pulse: true };
+    case 'no_data':
+    default:
+      return { badgeStatus: 'neutral', label: 'NO DATA', pulse: false };
+  }
+}
+
+function alertBadgeMeta(alertState: SloStatus['alertState']): {
+  badgeStatus: string;
+  label: string;
+  pulse: boolean;
+} {
+  switch (alertState) {
+    case 'page':
+      return { badgeStatus: 'firing', label: 'PAGE', pulse: true };
+    case 'ticket':
+      return { badgeStatus: 'warning', label: 'TICKET', pulse: false };
+    case 'ok':
+    default:
+      return { badgeStatus: 'ok', label: 'OK', pulse: false };
+  }
+}
+
 export const SloPage: React.FC = () => {
-  const { overview } = usePulseGrid();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const selectedSloId = searchParams.get('slo');
+
   const [slos, setSlos] = useState<SloStatus[]>([]);
+  const [discoveredServices, setDiscoveredServices] = useState<SloServiceSummary[]>([]);
   const [loading, setLoading] = useState(true);
-  const [modalOpen, setModalOpen] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
-  const [name, setName] = useState('');
-  const [service, setService] = useState('shoplite-api');
-  const [type, setType] = useState<'availability' | 'latency'>('availability');
-  const [targetPercent, setTargetPercent] = useState(99.9);
-  const [windowDays, setWindowDays] = useState(30);
-  const [thresholdMs, setThresholdMs] = useState(250);
-  const [submitting, setSubmitting] = useState(false);
-  const [formError, setFormError] = useState<string | null>(null);
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
+  const [serviceFilter, setServiceFilter] = useState<string>('all');
 
-  const loadSlos = useCallback(async () => {
+  const [wizardOpen, setWizardOpen] = useState(false);
+  const [editingSlo, setEditingSlo] = useState<SloStatus | null>(null);
+  const [deepLinkedSlo, setDeepLinkedSlo] = useState<SloStatus | null>(null);
+
+  const loadData = useCallback(async () => {
     setLoading(true);
+    setError(null);
     try {
-      const data = await api.getSlos();
-      setSlos(data);
+      const [sloList, serviceList] = await Promise.all([
+        listSlos(),
+        listSloServices().catch(() => [] as SloServiceSummary[]),
+      ]);
+      setSlos(sloList);
+      setDiscoveredServices(serviceList);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to load SLOs');
     } finally {
       setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    loadSlos();
-  }, [loadSlos]);
+    loadData();
+  }, [loadData]);
 
-  const serviceOptions = useMemo(() => {
-    const set = new Set<string>([
-      'api-gateway',
-      'auth-service',
-      'checkout-service',
-      'payments-service',
-      'inventory-service',
-    ]);
-    for (const s of overview?.services ?? []) set.add(s.name);
-    for (const s of slos) set.add(s.service);
-    return Array.from(set).sort();
-  }, [overview?.services, slos]);
-
-  const handleCreate = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setFormError(null);
-    setSubmitting(true);
-    try {
-      await api.createSlo({
-        name: name.trim() || `${service} ${type} SLO`,
-        service,
-        type,
-        targetPercent: Number(targetPercent),
-        windowDays: Number(windowDays) || 30,
-        ...(type === 'latency' ? { thresholdMs: Number(thresholdMs) || 250 } : {}),
+  // Resolve deep-linked ?slo=<id> even if not yet present in current list
+  useEffect(() => {
+    if (!selectedSloId) {
+      setDeepLinkedSlo(null);
+      return;
+    }
+    const found = slos.find((s) => s.id === selectedSloId);
+    if (found) {
+      setDeepLinkedSlo(found);
+      return;
+    }
+    let active = true;
+    getSlo(selectedSloId)
+      .then((item) => {
+        if (active) setDeepLinkedSlo(item);
+      })
+      .catch(() => {
+        if (active) setDeepLinkedSlo(null);
       });
-      setModalOpen(false);
-      setName('');
-      await loadSlos();
-    } catch (err) {
-      setFormError(err instanceof Error ? err.message : 'Failed to create SLO');
-    } finally {
-      setSubmitting(false);
+    return () => {
+      active = false;
+    };
+  }, [selectedSloId, slos]);
+
+  const counts = useMemo(() => {
+    let healthy = 0;
+    let atRisk = 0;
+    let breaching = 0;
+    let noData = 0;
+    let paging = 0;
+    for (const slo of slos) {
+      if (slo.status === 'healthy') healthy += 1;
+      else if (slo.status === 'at_risk') atRisk += 1;
+      else if (slo.status === 'breaching') breaching += 1;
+      else if (slo.status === 'no_data') noData += 1;
+      if (slo.alertState === 'page') paging += 1;
+    }
+    return {
+      total: slos.length,
+      healthy,
+      atRisk,
+      breaching,
+      noData,
+      paging,
+    };
+  }, [slos]);
+
+  const serviceFilterOptions = useMemo(() => {
+    const names = new Set<string>();
+    for (const s of slos) names.add(s.service);
+    for (const s of discoveredServices) names.add(s.name);
+    return Array.from(names).sort();
+  }, [slos, discoveredServices]);
+
+  const filteredSlos = useMemo(() => {
+    return slos.filter((slo) => {
+      if (serviceFilter !== 'all' && slo.service !== serviceFilter) return false;
+      if (statusFilter === 'paging') return slo.alertState === 'page';
+      if (statusFilter !== 'all' && slo.status !== statusFilter) return false;
+      return true;
+    });
+  }, [slos, statusFilter, serviceFilter]);
+
+  const pagingSlos = useMemo(() => slos.filter((s) => s.alertState === 'page'), [slos]);
+  const hasNoDataSlos = useMemo(
+    () => !loading && (slos.length === 0 || slos.some((s) => s.status === 'no_data')),
+    [loading, slos]
+  );
+
+  const openDetail = (id: string) => {
+    const next = new URLSearchParams(searchParams);
+    next.set('slo', id);
+    setSearchParams(next);
+  };
+
+  const closeDetail = () => {
+    const next = new URLSearchParams(searchParams);
+    next.delete('slo');
+    setSearchParams(next);
+  };
+
+  const handleSaved = async (saved: SloStatus) => {
+    setWizardOpen(false);
+    setEditingSlo(null);
+    await loadData();
+    if (selectedSloId === saved.id) {
+      setDeepLinkedSlo(saved);
     }
   };
 
-  const fastBurning = slos.filter(
-    (s) => (s.burnRate5m ?? 0) >= 2 || (s.errorBudgetRemainingPercent ?? 100) < 25
-  );
+  const handleDeleted = async (deletedId: string) => {
+    if (selectedSloId === deletedId) {
+      closeDetail();
+    }
+    await loadData();
+  };
+
+  const summaryCards: Array<{
+    key: StatusFilter;
+    label: string;
+    value: number;
+    valueClass: string;
+  }> = [
+    { key: 'all', label: 'Total SLOs', value: counts.total, valueClass: 'text-pg-text' },
+    { key: 'healthy', label: 'Healthy', value: counts.healthy, valueClass: 'text-emerald-400' },
+    { key: 'at_risk', label: 'At Risk', value: counts.atRisk, valueClass: 'text-amber-300' },
+    { key: 'breaching', label: 'Breaching', value: counts.breaching, valueClass: 'text-rose-400' },
+    { key: 'no_data', label: 'No Data', value: counts.noData, valueClass: 'text-pg-muted' },
+    { key: 'paging', label: 'Paging', value: counts.paging, valueClass: 'text-rose-400' },
+  ];
+
+  const filterChips: Array<{ key: StatusFilter; label: string; count: number }> = [
+    { key: 'all', label: 'All', count: counts.total },
+    { key: 'healthy', label: 'Healthy', count: counts.healthy },
+    { key: 'at_risk', label: 'At Risk', count: counts.atRisk },
+    { key: 'breaching', label: 'Breaching', count: counts.breaching },
+    { key: 'no_data', label: 'No Data', count: counts.noData },
+    { key: 'paging', label: 'Paging', count: counts.paging },
+  ];
 
   return (
     <div className="space-y-6">
+      {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="flex items-center gap-2 text-xl font-bold tracking-tight text-white">
+          <h1 className="flex items-center gap-2 text-xl font-bold tracking-tight text-pg-text">
             <Target className="h-5 w-5 text-emerald-400" />
             <span>SLOs, Error Budgets &amp; Burn-Rate Matrix</span>
           </h1>
-          <p className="mt-1 text-xs text-zinc-400">
-            Availability and latency objectives with 5m / 1h / 6h multi-window burn-rate alerting
+          <p className="mt-1 text-xs text-pg-muted">
+            Google SRE multi-window burn-rate alerting, error-budget math, and release policy tiers
           </p>
         </div>
 
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={loadSlos}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#0f1117] px-3 py-1.5 text-xs font-medium text-zinc-200 hover:border-white/25"
+            onClick={loadData}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-pg-border bg-pg-surface px-3 py-1.5 text-xs font-medium text-pg-text transition hover:border-pg-border-strong hover:bg-pg-hover"
           >
-            <RefreshCw className="h-3.5 w-3.5" />
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
             <span>Refresh</span>
           </button>
           <button
             type="button"
-            onClick={() => setModalOpen(true)}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3.5 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-emerald-400"
+            onClick={() => {
+              setEditingSlo(null);
+              setWizardOpen(true);
+            }}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3.5 py-1.5 text-xs font-semibold text-zinc-950 transition hover:bg-emerald-400"
           >
             <Plus className="h-3.5 w-3.5" />
-            <span>+ Create SLO</span>
+            <span>Create SLO</span>
           </button>
         </div>
       </div>
 
-      {/* Error Budget Policy Alert Banner */}
-      {fastBurning.length > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-3 text-xs text-amber-200">
-          <div className="flex items-center gap-2.5">
-            <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" />
+      {/* Summary Strip */}
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+        {summaryCards.map((card) => {
+          const active = statusFilter === card.key;
+          return (
+            <button
+              key={card.key}
+              type="button"
+              onClick={() => setStatusFilter(card.key)}
+              className={`rounded-xl border p-3.5 text-left transition ${
+                active
+                  ? 'border-emerald-500/45 bg-pg-elevated'
+                  : 'border-pg-border bg-pg-surface hover:border-pg-border-strong'
+              }`}
+            >
+              <div className="text-[11px] font-medium text-pg-muted">{card.label}</div>
+              <div className={`mt-1 font-mono text-2xl font-bold tabular-nums ${card.valueClass}`}>
+                {card.value}
+              </div>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Paging Alert Banner */}
+      {pagingSlos.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-xs text-rose-200">
+          <div className="flex items-start gap-2.5">
+            <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
             <div>
-              <strong>Error Budget Policy Triggered:</strong>{' '}
-              {fastBurning.map((s) => s.name).join(', ')} exceeding fast-burn threshold. Freeze
-              non-critical feature rollouts until burn rate stabilizes &lt; 1.0x.
+              <strong>Multi-Window Page Alert Active:</strong>{' '}
+              {pagingSlos.map((s) => s.name).join(', ')} exceeded fast-burn thresholds (
+              <code className="font-mono">1h &gt; 14.4x &amp;&amp; 5m &gt; 14.4x</code> or{' '}
+              <code className="font-mono">6h &gt; 6x &amp;&amp; 30m &gt; 6x</code>). Check error
+              budget policies before shipping changes.
             </div>
           </div>
-          <Badge status="warning" label="POLICY: FREEZE NON-CRITICAL DEPLOYS" />
+          <Badge status="firing" label={`${pagingSlos.length} PAGING`} pulse />
         </div>
       )}
 
-      {/* SLO Cards */}
+      {/* No-Data Onboarding Banner */}
+      {hasNoDataSlos && (
+        <div className="rounded-xl border border-cyan-500/30 bg-cyan-500/5 px-4 py-3.5 text-xs">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="flex items-start gap-2.5">
+              <Info className="mt-0.5 h-4 w-4 shrink-0 text-cyan-400" />
+              <div className="space-y-1 text-pg-muted">
+                <div className="font-semibold text-pg-text">
+                  {slos.length === 0
+                    ? 'No SLOs configured yet — create an objective or ingest OTLP telemetry'
+                    : 'Some SLOs are awaiting telemetry data (status: NO DATA)'}
+                </div>
+                <p>
+                  PulseGrid computes availability and latency SLIs from incoming OpenTelemetry spans
+                  matching each SLO&apos;s <code className="font-mono text-cyan-300">service.name</code>.
+                  Send OTLP traces to{' '}
+                  <code className="font-mono text-pg-text">POST /v1/traces</code> (port{' '}
+                  <code className="font-mono text-pg-text">4318</code>) or enable{' '}
+                  <strong className="text-pg-text">ShopLite / Demo Workload</strong> traffic in the
+                  control plane header to populate live SLI trends and 7-window burn rates.
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 font-mono text-[11px] text-cyan-300">
+              <Terminal className="h-3.5 w-3.5" />
+              <span>OTLP HTTP :4318 /v1/traces</span>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Filters Toolbar */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-pg-border bg-pg-surface px-4 py-3">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {filterChips.map((chip) => {
+            const active = statusFilter === chip.key;
+            return (
+              <button
+                key={chip.key}
+                type="button"
+                onClick={() => setStatusFilter(chip.key)}
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
+                  active
+                    ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-300'
+                    : 'border-pg-border bg-pg-bg text-pg-muted hover:border-pg-border-strong hover:text-pg-text'
+                }`}
+              >
+                <span>{chip.label}</span>
+                <span className="font-mono text-[10px] opacity-80">{chip.count}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="flex items-center gap-2 text-xs">
+          <label htmlFor="slo-service-filter" className="text-pg-muted">
+            Service:
+          </label>
+          <select
+            id="slo-service-filter"
+            value={serviceFilter}
+            onChange={(e) => setServiceFilter(e.target.value)}
+            className="rounded-lg border border-pg-border bg-pg-bg px-2.5 py-1.5 font-mono text-xs text-pg-text outline-none focus:border-emerald-500/60"
+          >
+            <option value="all">All services ({serviceFilterOptions.length})</option>
+            {serviceFilterOptions.map((svc) => (
+              <option key={svc} value={svc}>
+                {svc}
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+
+      {/* Error State */}
+      {error && (
+        <div className="flex items-center gap-2 rounded-xl border border-rose-500/35 bg-rose-500/10 px-4 py-3 text-xs text-rose-300">
+          <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400" />
+          <span>{error}</span>
+        </div>
+      )}
+
+      {/* SLO Cards Grid */}
       {loading && slos.length === 0 ? (
-        <div className="py-12 text-center text-xs text-zinc-500">Loading SLOs...</div>
+        <div className="rounded-xl border border-pg-border bg-pg-surface py-14 text-center text-xs text-pg-muted">
+          Loading Service Level Objectives...
+        </div>
+      ) : filteredSlos.length === 0 ? (
+        <div className="rounded-xl border border-pg-border bg-pg-surface py-14 text-center space-y-3">
+          <div className="text-sm font-semibold text-pg-text">No SLOs match the active filters</div>
+          <p className="text-xs text-pg-muted">
+            Adjust status or service filters, or create a new Service Level Objective.
+          </p>
+          <div className="flex justify-center gap-2">
+            {(statusFilter !== 'all' || serviceFilter !== 'all') && (
+              <button
+                type="button"
+                onClick={() => {
+                  setStatusFilter('all');
+                  setServiceFilter('all');
+                }}
+                className="rounded-lg border border-pg-border bg-pg-bg px-3 py-1.5 text-xs font-medium text-pg-text hover:border-pg-border-strong"
+              >
+                Reset filters
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setEditingSlo(null);
+                setWizardOpen(true);
+              }}
+              className="rounded-lg bg-emerald-500 px-3.5 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-emerald-400"
+            >
+              + Create SLO
+            </button>
+          </div>
+        </div>
       ) : (
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-          {slos.map((slo) => {
-            const budgetRaw = slo.errorBudgetRemainingPercent ?? 0;
-            const budget = Number.isFinite(budgetRaw) ? Math.max(0, Math.min(100, budgetRaw)) : 0;
-            const barColor =
-              budget < 20 ? 'bg-rose-500' : budget < 50 ? 'bg-amber-400' : 'bg-emerald-400';
-            const badgeStatus = slo.compliant
-              ? 'healthy'
-              : budget < 20
-              ? 'critical'
-              : 'degraded';
+        <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+          {filteredSlos.map((slo) => {
+            const budgetRaw = Number.isFinite(slo.errorBudgetRemainingPercent)
+              ? slo.errorBudgetRemainingPercent
+              : 0;
+            const clampedBar = Math.max(0, Math.min(100, budgetRaw));
+            const tier = slo.policy?.tier;
+            const sBadge = statusBadgeMeta(slo.status);
+            const aBadge = alertBadgeMeta(slo.alertState);
+            const isSelected = selectedSloId === slo.id;
 
             return (
-              <div
+              <article
                 key={slo.id}
-                className="rounded-xl border border-white/[0.08] bg-[#0f1117] p-4 space-y-4"
+                onClick={() => openDetail(slo.id)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    openDetail(slo.id);
+                  }
+                }}
+                tabIndex={0}
+                role="button"
+                className={`group cursor-pointer rounded-xl border p-4 space-y-4 transition outline-none ${
+                  isSelected
+                    ? 'border-emerald-500/60 bg-pg-elevated'
+                    : 'border-pg-border bg-pg-surface hover:border-pg-border-strong hover:bg-pg-elevated'
+                }`}
               >
+                {/* Card Header */}
                 <div className="flex items-start justify-between gap-3">
-                  <div>
+                  <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
-                      <h3 className="text-sm font-semibold text-white">{slo.name}</h3>
+                      <h2 className="truncate text-sm font-semibold text-pg-text group-hover:text-emerald-300 transition">
+                        {slo.name}
+                      </h2>
                       <Badge
-                        status={badgeStatus}
-                        label={slo.compliant ? 'COMPLIANT' : 'BREACHING'}
-                        pulse={!slo.compliant}
+                        status={sBadge.badgeStatus}
+                        label={sBadge.label}
+                        pulse={sBadge.pulse}
+                      />
+                      <Badge
+                        status={aBadge.badgeStatus}
+                        label={aBadge.label}
+                        pulse={aBadge.pulse}
                       />
                     </div>
-                    <div className="mt-1 font-mono text-[11px] text-zinc-400">
-                      {slo.service} · {slo.type.toUpperCase()} · {slo.windowDays}d window
-                      {slo.thresholdMs ? ` · <${slo.thresholdMs}ms` : ''}
+                    <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[11px] text-pg-muted">
+                      <span className="text-pg-text">{slo.service}</span>
+                      <span>·</span>
+                      <span className="uppercase">{slo.type}</span>
+                      <span>·</span>
+                      <span>{slo.windowDays}d window</span>
+                      {slo.type === 'latency' && (slo.effectiveThresholdMs || slo.thresholdMs) && (
+                        <>
+                          <span>·</span>
+                          <span className="text-cyan-300">
+                            &lt;{slo.effectiveThresholdMs ?? slo.thresholdMs}ms
+                          </span>
+                        </>
+                      )}
                     </div>
                   </div>
-                  <div className="text-right font-mono tabular-nums">
-                    <div className="text-lg font-bold text-white">{fmt(slo.currentSli, 2)}%</div>
-                    <div className="text-[10px] text-zinc-500">
+
+                  <div className="shrink-0 text-right font-mono tabular-nums">
+                    <div className="flex items-center justify-end gap-1 text-lg font-bold text-pg-text">
+                      <span>{slo.currentSli !== null ? `${fmt(slo.currentSli, 2)}%` : '—'}</span>
+                      <ArrowUpRight className="h-3.5 w-3.5 text-pg-subtle opacity-0 transition group-hover:opacity-100" />
+                    </div>
+                    <div className="text-[10px] text-pg-subtle">
                       Target {fmt(slo.targetPercent, 2)}%
                     </div>
                   </div>
@@ -170,188 +502,120 @@ export const SloPage: React.FC = () => {
                 {/* Error Budget Remaining Bar */}
                 <div>
                   <div className="mb-1.5 flex items-center justify-between font-mono text-xs tabular-nums">
-                    <span className="text-zinc-400">Error Budget Remaining</span>
-                    <span
-                      className={
-                        budget < 20
-                          ? 'text-rose-400 font-semibold'
-                          : budget < 50
-                          ? 'text-amber-300'
-                          : 'text-emerald-400'
-                      }
-                    >
-                      {fmt(budget, 1)}%
+                    <span className="text-pg-muted">Error Budget Remaining</span>
+                    <span className={getPolicyTextClass(tier, budgetRaw)}>
+                      {slo.status === 'no_data' ? '—' : `${fmt(budgetRaw, 1)}%`}
                     </span>
                   </div>
                   <div className="h-2 w-full overflow-hidden rounded-full bg-zinc-800">
                     <div
-                      className={`h-full rounded-full transition-all ${barColor}`}
-                      style={{ width: `${budget}%` }}
+                      className={`h-full rounded-full transition-all ${getPolicyBarClass(
+                        tier,
+                        budgetRaw
+                      )}`}
+                      style={{ width: `${slo.status === 'no_data' ? 0 : clampedBar}%` }}
                     />
                   </div>
                 </div>
 
-                {/* 5m / 1h / 6h Burn-Rate Matrix */}
-                <div className="grid grid-cols-3 gap-2 font-mono text-xs tabular-nums">
-                  {[
-                    { label: '5m Burn', val: slo.burnRate5m },
-                    { label: '1h Burn', val: slo.burnRate1h },
-                    { label: '6h Burn', val: slo.burnRate6h },
-                  ].map((b) => (
-                    <div
-                      key={b.label}
-                      className="rounded-lg border border-white/[0.06] bg-[#09090b] p-2.5 text-center"
-                    >
-                      <div className="text-[10px] text-zinc-500">{b.label}</div>
-                      <div
-                        className={`mt-0.5 font-semibold ${
-                          (b.val ?? 0) >= 6
-                            ? 'text-rose-400'
-                            : (b.val ?? 0) >= 2
-                            ? 'text-amber-300'
-                            : 'text-emerald-400'
-                        }`}
-                      >
-                        {fmt(b.val, 2)}x
-                      </div>
+                {/* Operational Stats Row */}
+                <div className="grid grid-cols-3 gap-2 font-mono text-[11px] tabular-nums">
+                  <div className="rounded-lg border border-pg-border bg-pg-bg px-2.5 py-2">
+                    <div className="text-[10px] text-pg-subtle">Good / Bad Events</div>
+                    <div className="mt-0.5 truncate font-semibold text-pg-text">
+                      <span className="text-emerald-400">{formatInt(slo.goodEvents)}</span>
+                      <span className="text-pg-subtle"> / </span>
+                      <span className={slo.badEvents > 0 ? 'text-rose-400' : 'text-pg-muted'}>
+                        {formatInt(slo.badEvents)}
+                      </span>
                     </div>
-                  ))}
+                  </div>
+
+                  <div className="rounded-lg border border-pg-border bg-pg-bg px-2.5 py-2">
+                    <div className="flex items-center gap-1 text-[10px] text-pg-subtle">
+                      <Clock className="h-3 w-3" />
+                      <span>Time to Exhaustion</span>
+                    </div>
+                    <div className="mt-0.5 truncate font-semibold text-pg-text">
+                      {formatHoursToExhaustion(slo.timeToExhaustionHours)}
+                    </div>
+                  </div>
+
+                  <div className="rounded-lg border border-pg-border bg-pg-bg px-2.5 py-2">
+                    <div className="text-[10px] text-pg-subtle">Coverage</div>
+                    <div className="mt-0.5 truncate font-semibold text-pg-text">
+                      {fmt(slo.dataCoverageHours, 1)}h / {slo.windowDays * 24}h
+                    </div>
+                  </div>
                 </div>
 
-                {slo.policyAction && (
-                  <div className="rounded-lg border border-white/[0.06] bg-[#09090b] px-3 py-2 font-mono text-[11px] text-zinc-300">
-                    Policy: <span className="text-cyan-300">{slo.policyAction}</span>
+                {/* Compact 7-Window Burn-Rate Matrix */}
+                <div>
+                  <div className="mb-1.5 flex items-center justify-between text-[10px] font-medium uppercase tracking-wider text-pg-subtle">
+                    <span>7-Window Burn-Rate Matrix</span>
+                    <span className="font-mono normal-case text-pg-muted">
+                      1x = nominal budget pace
+                    </span>
                   </div>
-                )}
-              </div>
+                  <div className="grid grid-cols-7 gap-1.5 font-mono text-[11px] tabular-nums">
+                    {BURN_RATE_WINDOWS.map((win) => {
+                      const val = getBurnRateValue(slo, win);
+                      return (
+                        <div
+                          key={win}
+                          className="rounded-lg border border-pg-border bg-pg-bg px-1 py-1.5 text-center"
+                        >
+                          <div className="text-[10px] text-pg-subtle">{win}</div>
+                          <div className={`mt-0.5 ${getBurnRateTextClass(val)}`}>
+                            {formatBurnRate(val)}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Policy Action Footer */}
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-pg-border bg-pg-bg px-3 py-2 font-mono text-[11px]">
+                  <span className="text-pg-muted">
+                    Policy:{' '}
+                    <span className="font-semibold text-cyan-300">
+                      {slo.policy?.action || slo.policyAction}
+                    </span>
+                  </span>
+                  <span className="text-[10px] text-pg-subtle">
+                    Click for trends, burn-rate rules &amp; budget math
+                  </span>
+                </div>
+              </article>
             );
           })}
         </div>
       )}
 
-      {/* Create SLO Modal */}
-      {modalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-xs">
-          <div className="w-full max-w-md rounded-xl border border-white/15 bg-[#0f1117] p-5 shadow-2xl">
-            <div className="mb-4 flex items-center justify-between border-b border-white/[0.08] pb-3">
-              <h2 className="text-sm font-bold text-white">Create Service Level Objective</h2>
-              <button
-                type="button"
-                onClick={() => setModalOpen(false)}
-                className="rounded p-1 text-zinc-400 hover:bg-white/[0.06] hover:text-white"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <form onSubmit={handleCreate} className="space-y-3.5 text-xs">
-              <div>
-                <label className="mb-1 block text-zinc-400">SLO Name</label>
-                <input
-                  type="text"
-                  required
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="Checkout API Availability 99.9%"
-                  className="w-full rounded-lg border border-white/10 bg-[#09090b] px-3 py-2 text-zinc-100 outline-none focus:border-emerald-500/50"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="mb-1 block text-zinc-400">Service</label>
-                  <select
-                    value={service}
-                    onChange={(e) => setService(e.target.value)}
-                    className="w-full rounded-lg border border-white/10 bg-[#09090b] px-2.5 py-2 font-mono text-zinc-100 outline-none"
-                  >
-                    {serviceOptions.map((svc) => (
-                      <option key={svc} value={svc}>
-                        {svc}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="mb-1 block text-zinc-400">SLI Type</label>
-                  <select
-                    value={type}
-                    onChange={(e) => setType(e.target.value as 'availability' | 'latency')}
-                    className="w-full rounded-lg border border-white/10 bg-[#09090b] px-2.5 py-2 font-mono text-zinc-100 outline-none"
-                  >
-                    <option value="availability">Availability</option>
-                    <option value="latency">Latency</option>
-                  </select>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="mb-1 block text-zinc-400">Target (%)</label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min={50}
-                    max={99.999}
-                    value={targetPercent}
-                    onChange={(e) => setTargetPercent(Number(e.target.value))}
-                    className="w-full rounded-lg border border-white/10 bg-[#09090b] px-3 py-2 font-mono text-zinc-100 outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-zinc-400">Compliance Window</label>
-                  <select
-                    value={windowDays}
-                    onChange={(e) => setWindowDays(Number(e.target.value))}
-                    className="w-full rounded-lg border border-white/10 bg-[#09090b] px-2.5 py-2 font-mono text-zinc-100 outline-none"
-                  >
-                    <option value={7}>7 days</option>
-                    <option value={28}>28 days</option>
-                    <option value={30}>30 days</option>
-                  </select>
-                </div>
-              </div>
-
-              {type === 'latency' && (
-                <div>
-                  <label className="mb-1 block text-zinc-400">Latency Threshold (ms)</label>
-                  <input
-                    type="number"
-                    min={10}
-                    value={thresholdMs}
-                    onChange={(e) => setThresholdMs(Number(e.target.value))}
-                    className="w-full rounded-lg border border-white/10 bg-[#09090b] px-3 py-2 font-mono text-zinc-100 outline-none"
-                  />
-                </div>
-              )}
-
-              {formError && (
-                <div className="rounded border border-rose-500/40 bg-rose-500/10 p-2 text-rose-300">
-                  {formError}
-                </div>
-              )}
-
-              <div className="flex justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setModalOpen(false)}
-                  className="rounded-lg border border-white/10 px-3 py-1.5 text-zinc-300 hover:text-white"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  className="rounded-lg bg-emerald-500 px-4 py-1.5 font-semibold text-zinc-950 hover:bg-emerald-400 disabled:opacity-50"
-                >
-                  {submitting ? 'Creating...' : 'Create SLO'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+      {/* Detail Slide-Over Panel */}
+      {deepLinkedSlo && (
+        <SloDetailPanel
+          slo={deepLinkedSlo}
+          onClose={closeDetail}
+          onEdit={(target) => {
+            setEditingSlo(target);
+            setWizardOpen(true);
+          }}
+          onDeleted={handleDeleted}
+        />
       )}
+
+      {/* Create / Edit SLO Wizard Modal */}
+      <SloWizardModal
+        open={wizardOpen}
+        initialSlo={editingSlo}
+        onClose={() => {
+          setWizardOpen(false);
+          setEditingSlo(null);
+        }}
+        onSaved={handleSaved}
+      />
     </div>
   );
 };

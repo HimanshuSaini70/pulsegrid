@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
@@ -7,7 +8,12 @@ import { store } from '../store.js';
 import {
   InfraResource,
   K8sCollectorMode,
+  K8sHistoryPoint,
   K8sNamespaceSummary,
+  K8sPodCondition,
+  K8sPodContainerDetail,
+  K8sPodDetailResponse,
+  K8sPodEventItem,
   K8sProvider,
   K8sSummary,
 } from '../types.js';
@@ -15,11 +21,15 @@ import {
 const SA_TOKEN_PATH = '/var/run/secrets/kubernetes.io/serviceaccount/token';
 const SA_CA_PATH = '/var/run/secrets/kubernetes.io/serviceaccount/ca.crt';
 const REQUEST_TIMEOUT_MS = 5000;
+const MAX_K8S_RESPONSE_BYTES = 10 * 1024 * 1024;
+const NODE_STATS_CONCURRENCY = 5;
+let warnedPlaintextK8sProxy = false;
 
 interface K8sMetadata {
   name?: string;
   namespace?: string;
   uid?: string;
+  generation?: number;
   creationTimestamp?: string;
   labels?: Record<string, string>;
   ownerReferences?: Array<{ kind?: string; name?: string }>;
@@ -49,6 +59,7 @@ interface K8sNamespace {
 interface K8sContainerSpec {
   name?: string;
   image?: string;
+  ports?: Array<{ containerPort?: number; name?: string; protocol?: string }>;
   resources?: {
     limits?: Record<string, string>;
     requests?: Record<string, string>;
@@ -57,6 +68,7 @@ interface K8sContainerSpec {
 
 interface K8sContainerStatus {
   name?: string;
+  image?: string;
   ready?: boolean;
   restartCount?: number;
   state?: {
@@ -69,20 +81,47 @@ interface K8sContainerStatus {
   };
 }
 
+interface K8sPodConditionRaw {
+  type?: string;
+  status?: string;
+  reason?: string;
+  message?: string;
+  lastTransitionTime?: string;
+}
+
 interface K8sPod {
   metadata?: K8sMetadata;
   spec?: {
     nodeName?: string;
+    serviceAccountName?: string;
+    serviceAccount?: string;
     containers?: K8sContainerSpec[];
   };
   status?: {
     phase?: string;
     reason?: string;
+    qosClass?: string;
     podIP?: string;
     startTime?: string;
+    conditions?: K8sPodConditionRaw[];
     containerStatuses?: K8sContainerStatus[];
     initContainerStatuses?: K8sContainerStatus[];
   };
+}
+
+interface K8sEventRaw {
+  type?: string;
+  reason?: string;
+  message?: string;
+  count?: number;
+  firstTimestamp?: string;
+  lastTimestamp?: string;
+  eventTime?: string;
+  metadata?: { creationTimestamp?: string };
+  source?: { component?: string; host?: string };
+  reportingComponent?: string;
+  reportingInstance?: string;
+  series?: { count?: number; lastObservedTime?: string };
 }
 
 interface K8sDeployment {
@@ -134,7 +173,7 @@ interface KubeletStatsSummary {
   }>;
 }
 
-interface K8sClientConfig {
+export interface K8sClientConfig {
   mode: K8sCollectorMode;
   baseUrl: string;
   caCert?: Buffer;
@@ -146,10 +185,33 @@ interface NetSample {
   ts: number;
 }
 
+const MAX_HISTORY_SAMPLES = 120;
+
 const previousPodRestarts = new Map<string, number>();
 const previousPodEffectivePhase = new Map<string, string>();
 const previousNodeReady = new Map<string, boolean>();
 const previousNetSamples = new Map<string, NetSample>();
+const previousDeployments = new Map<string, { generation: number; images: string; replicas: number }>();
+
+const rawPodsMap = new Map<string, K8sPod>();
+const podHistoryMap = new Map<string, K8sHistoryPoint[]>();
+const nodeHistoryMap = new Map<string, K8sHistoryPoint[]>();
+
+function pushHistorySample(
+  map: Map<string, K8sHistoryPoint[]>,
+  key: string,
+  sample: K8sHistoryPoint
+): void {
+  let list = map.get(key);
+  if (!list) {
+    list = [];
+    map.set(key, list);
+  }
+  list.push(sample);
+  if (list.length > MAX_HISTORY_SAMPLES) {
+    list.splice(0, list.length - MAX_HISTORY_SAMPLES);
+  }
+}
 
 let pollTimer: NodeJS.Timeout | null = null;
 let pollInFlight = false;
@@ -176,13 +238,37 @@ export function detectK8sMode(): K8sClientConfig {
 
   const proxyUrl = process.env.K8S_API_URL?.trim();
   if (proxyUrl) {
-    return {
-      mode: 'proxy',
-      baseUrl: proxyUrl.replace(/\/+$/, ''),
-    };
+    try {
+      const parsed = new URL(proxyUrl);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        console.error(`[PulseGrid K8s] Ignoring invalid K8S_API_URL protocol: ${parsed.protocol}`);
+        return { mode: 'disabled', baseUrl: '' };
+      }
+      if (
+        parsed.protocol === 'http:' &&
+        !warnedPlaintextK8sProxy &&
+        parsed.hostname !== 'localhost' &&
+        parsed.hostname !== '127.0.0.1' &&
+        parsed.hostname !== '::1'
+      ) {
+        warnedPlaintextK8sProxy = true;
+        console.warn(`[PulseGrid K8s] Using plaintext HTTP for K8S_API_URL (${parsed.origin})`);
+      }
+      return {
+        mode: 'proxy',
+        baseUrl: proxyUrl.replace(/\/+$/, ''),
+      };
+    } catch {
+      console.error('[PulseGrid K8s] Ignoring malformed K8S_API_URL');
+      return { mode: 'disabled', baseUrl: '' };
+    }
   }
 
   return { mode: 'disabled', baseUrl: '' };
+}
+
+export function getK8sRequestConfig(): K8sClientConfig {
+  return detectK8sMode();
 }
 
 export function isK8sCollectorConnected(): boolean {
@@ -349,22 +435,31 @@ function fetchK8sJson<T>(config: K8sClientConfig, apiPath: string): Promise<T> {
       },
       (res) => {
         const chunks: Buffer[] = [];
-        res.on('data', (chunk: Buffer) => chunks.push(chunk));
+        let totalBytes = 0;
+        let overflowed = false;
+        res.on('data', (chunk: Buffer) => {
+          totalBytes += chunk.length;
+          if (totalBytes > MAX_K8S_RESPONSE_BYTES) {
+            overflowed = true;
+            req.destroy(
+              new Error(`Kubernetes API ${apiPath} exceeded max response size (${MAX_K8S_RESPONSE_BYTES} bytes)`)
+            );
+            return;
+          }
+          chunks.push(chunk);
+        });
         res.on('end', () => {
+          if (overflowed) return;
           const body = Buffer.concat(chunks).toString('utf-8');
           const status = res.statusCode ?? 0;
           if (status < 200 || status >= 300) {
-            reject(
-              new Error(`Kubernetes API ${apiPath} returned HTTP ${status}: ${body.slice(0, 200)}`)
-            );
+            reject(new Error(`Kubernetes API ${apiPath} returned HTTP ${status}`));
             return;
           }
           try {
             resolve(JSON.parse(body) as T);
-          } catch (err) {
-            reject(
-              new Error(`Invalid JSON from Kubernetes API ${apiPath}: ${(err as Error).message}`)
-            );
+          } catch {
+            reject(new Error(`Invalid JSON from Kubernetes API ${apiPath}`));
           }
         });
       }
@@ -492,18 +587,25 @@ export async function collectK8sSnapshot(): Promise<K8sSummary> {
     const pods = podsRes.items ?? [];
     const deployments = deploymentsRes.items ?? [];
 
-    const nodeStatsResults = await Promise.allSettled(
-      nodes
-        .map((n) => n.metadata?.name)
-        .filter((name): name is string => Boolean(name))
-        .map(async (nodeName) => {
+    const nodeNames = nodes
+      .map((n) => n.metadata?.name)
+      .filter((name): name is string => Boolean(name));
+    const nodeStatsResults: Array<
+      PromiseSettledResult<{ nodeName: string; stats: KubeletStatsSummary }>
+    > = [];
+    for (let i = 0; i < nodeNames.length; i += NODE_STATS_CONCURRENCY) {
+      const batch = nodeNames.slice(i, i + NODE_STATS_CONCURRENCY);
+      const batchResults = await Promise.allSettled(
+        batch.map(async (nodeName) => {
           const stats = await fetchK8sJson<KubeletStatsSummary>(
             config,
             `/api/v1/nodes/${encodeURIComponent(nodeName)}/proxy/stats/summary`
           );
           return { nodeName, stats };
         })
-    );
+      );
+      nodeStatsResults.push(...batchResults);
+    }
 
     const nodeStatsMap = new Map<string, KubeletStatsSummary['node']>();
     const podStatsMap = new Map<
@@ -586,6 +688,7 @@ export async function collectK8sSnapshot(): Promise<K8sSummary> {
       const nStat = nodeStatsMap.get(nodeName);
       const cpuMillicores = Number(((nStat?.cpu?.usageNanoCores ?? 0) / 1_000_000).toFixed(1));
       const memoryMi = Number(((nStat?.memory?.workingSetBytes ?? 0) / (1024 * 1024)).toFixed(1));
+      pushHistorySample(nodeHistoryMap, nodeName, { ts: nowMs, cpuMillicores, memoryMi });
 
       const cpuPercent =
         cpuCapMillicores > 0 ? clampPercent((cpuMillicores / cpuCapMillicores) * 100) : 0;
@@ -606,6 +709,17 @@ export async function collectK8sSnapshot(): Promise<K8sSummary> {
 
       const prevReady = previousNodeReady.get(nodeName);
       if (!isReady && prevReady !== false) {
+        store.addChangeEvent({
+          id: `chg-node-${nowMs}-${crypto.randomBytes(3).toString('hex')}`,
+          ts: nowMs,
+          type: 'node_not_ready',
+          name: nodeName,
+          summary: `Node ${nodeName} became NotReady (reason=${readyCond?.reason || 'Unknown'})`,
+          details: {
+            reason: readyCond?.reason || 'Unknown',
+            cluster: clusterName,
+          },
+        });
         store.addLog({
           id: `k8s-node-${nowMs}-${Math.random().toString(36).slice(2, 7)}`,
           timestamp: nowIso,
@@ -717,6 +831,8 @@ export async function collectK8sSnapshot(): Promise<K8sSummary> {
 
       const cpuMillicores = Number((usageNanoCores / 1_000_000).toFixed(1));
       const memoryMi = Number((usageWorkingSetBytes / (1024 * 1024)).toFixed(1));
+      rawPodsMap.set(podKey, pod);
+      pushHistorySample(podHistoryMap, podKey, { ts: nowMs, cpuMillicores, memoryMi });
 
       const containersSpec = pod.spec?.containers || [];
       let cpuLimitMillicores = 0;
@@ -754,6 +870,21 @@ export async function collectK8sSnapshot(): Promise<K8sSummary> {
       if (prevRestarts !== undefined && restarts > prevRestarts) {
         const delta = restarts - prevRestarts;
         store.recordPodRestartEvent(podId, podName, ns, delta, nowMs);
+        store.addChangeEvent({
+          id: `chg-restart-${nowMs}-${crypto.randomBytes(3).toString('hex')}`,
+          ts: nowMs,
+          type: 'pod_restart',
+          namespace: ns,
+          name: podName,
+          summary: `Pod ${ns}/${podName} restarted (+${delta}, total=${restarts}, phase=${effectivePhase})`,
+          details: {
+            delta,
+            restarts,
+            phase: effectivePhase,
+            ...(ownerName ? { ownerName } : {}),
+            ...(nodeName ? { node: nodeName } : {}),
+          },
+        });
         store.addLog({
           id: `k8s-restart-${nowMs}-${Math.random().toString(36).slice(2, 7)}`,
           timestamp: nowIso,
@@ -780,8 +911,24 @@ export async function collectK8sSnapshot(): Promise<K8sSummary> {
         effectivePhase === 'CrashLoopBackOff' ||
         effectivePhase === 'ImagePullBackOff' ||
         effectivePhase === 'ErrImagePull' ||
+        effectivePhase === 'CreateContainerConfigError' ||
+        effectivePhase === 'InvalidImageName' ||
         effectivePhase === 'Failed';
       if (isCriticalPhase && prevPhase !== effectivePhase) {
+        store.addChangeEvent({
+          id: `chg-crash-${nowMs}-${crypto.randomBytes(3).toString('hex')}`,
+          ts: nowMs,
+          type: 'pod_crash',
+          namespace: ns,
+          name: podName,
+          summary: `Pod ${ns}/${podName} entered ${effectivePhase} (restarts=${restarts})`,
+          details: {
+            phase: effectivePhase,
+            restarts,
+            ...(ownerName ? { ownerName } : {}),
+            ...(nodeName ? { node: nodeName } : {}),
+          },
+        });
         store.addLog({
           id: `k8s-phase-${nowMs}-${Math.random().toString(36).slice(2, 7)}`,
           timestamp: nowIso,
@@ -897,6 +1044,35 @@ export async function collectK8sSnapshot(): Promise<K8sSummary> {
         .map((c) => c.image)
         .filter(Boolean)
         .join(', ');
+      const deployKey = `${ns}/${deployName}`;
+      const generation = deploy.metadata?.generation ?? 0;
+      const prevDeploy = previousDeployments.get(deployKey);
+      if (prevDeploy && (generation !== prevDeploy.generation || deployImage !== prevDeploy.images)) {
+        const details: Record<string, string | number> = {
+          generation,
+          previousGeneration: prevDeploy.generation,
+          replicas,
+          readyReplicas,
+        };
+        if (deployImage !== prevDeploy.images) {
+          details.fromImage = prevDeploy.images;
+          details.toImage = deployImage;
+        }
+        const summary =
+          deployImage !== prevDeploy.images
+            ? `Deployment ${ns}/${deployName} rolled out (${prevDeploy.images} -> ${deployImage})`
+            : `Deployment ${ns}/${deployName} updated (generation ${prevDeploy.generation} -> ${generation})`;
+        store.addChangeEvent({
+          id: `chg-deploy-${nowMs}-${crypto.randomBytes(3).toString('hex')}`,
+          ts: nowMs,
+          type: 'deployment',
+          namespace: ns,
+          name: deployName,
+          summary,
+          details,
+        });
+      }
+      previousDeployments.set(deployKey, { generation, images: deployImage, replicas });
 
       const resource: InfraResource = {
         id: deployId,
@@ -936,7 +1112,7 @@ export async function collectK8sSnapshot(): Promise<K8sSummary> {
       }
     }
 
-    // Prune tracking maps for deleted pods/nodes
+    // Prune tracking maps for deleted pods/nodes/deployments
     const activePodKeys = new Set(
       pods.map((p) => `${p.metadata?.namespace || 'default'}/${p.metadata?.name || 'unknown-pod'}`)
     );
@@ -946,10 +1122,36 @@ export async function collectK8sSnapshot(): Promise<K8sSummary> {
         previousPodEffectivePhase.delete(key);
       }
     }
+    for (const key of rawPodsMap.keys()) {
+      if (!activePodKeys.has(key)) {
+        rawPodsMap.delete(key);
+        podHistoryMap.delete(key);
+      }
+    }
     const activeNodeNames = new Set(nodes.map((n) => n.metadata?.name || 'unknown-node'));
     for (const key of previousNodeReady.keys()) {
       if (!activeNodeNames.has(key)) {
         previousNodeReady.delete(key);
+      }
+    }
+    for (const key of nodeHistoryMap.keys()) {
+      if (!activeNodeNames.has(key)) {
+        nodeHistoryMap.delete(key);
+      }
+    }
+    const activeDeployKeys = new Set(
+      deployments.map(
+        (d) => `${d.metadata?.namespace || 'default'}/${d.metadata?.name || 'unknown-deploy'}`
+      )
+    );
+    for (const key of previousDeployments.keys()) {
+      if (!activeDeployKeys.has(key)) {
+        previousDeployments.delete(key);
+      }
+    }
+    for (const key of previousNetSamples.keys()) {
+      if (!newK8sIds.has(key)) {
+        previousNetSamples.delete(key);
       }
     }
 
@@ -981,16 +1183,29 @@ export async function collectK8sSnapshot(): Promise<K8sSummary> {
     evaluateRca();
     return summary;
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
+    const rawMsg = err instanceof Error ? err.message : String(err);
+    console.error('[PulseGrid K8s] Snapshot error:', rawMsg);
+    const sanitized = rawMsg.includes('timed out')
+      ? 'Kubernetes API request timed out'
+      : rawMsg.includes('HTTP ')
+        ? rawMsg.replace(/:.*/s, '')
+        : 'Kubernetes API collection failed';
     store.k8sSummary = {
       ...store.k8sSummary,
       connected: false,
       mode: config.mode,
-      error: message,
+      error: sanitized,
     };
     return store.k8sSummary;
   } finally {
     pollInFlight = false;
+  }
+}
+
+export function stopK8sCollector(): void {
+  if (pollTimer) {
+    clearInterval(pollTimer);
+    pollTimer = null;
   }
 }
 
@@ -1014,4 +1229,183 @@ export function startK8sCollector(): void {
   pollTimer = setInterval(() => {
     void collectK8sSnapshot();
   }, pollMs);
+}
+
+function resolvePodServiceName(
+  namespace: string,
+  podName: string,
+  labels: Record<string, string>
+): string | null {
+  for (const tr of store.traces) {
+    if (tr.source !== 'otlp') continue;
+    for (const sp of tr.spans) {
+      if (String(sp.tags['k8s.pod.name'] ?? '') === podName) {
+        const spanNs = sp.tags['k8s.namespace.name'];
+        if (spanNs === undefined || String(spanNs) === '' || String(spanNs) === namespace) {
+          return sp.service;
+        }
+      }
+    }
+  }
+  const k8sName = labels['app.kubernetes.io/name']?.trim();
+  if (k8sName) return k8sName;
+  const appLabel = labels.app?.trim();
+  if (appLabel) return appLabel;
+  return null;
+}
+
+export function getK8sNodeHistory(nodeName: string): K8sHistoryPoint[] {
+  return [...(nodeHistoryMap.get(nodeName) ?? [])];
+}
+
+export function getK8sPodDetail(namespace: string, name: string): K8sPodDetailResponse | null {
+  const podKey = `${namespace}/${name}`;
+  const podId = `k8s-pod-${namespace}-${name}`;
+  const resource = store.infraResources.get(podId);
+  const rawPod = rawPodsMap.get(podKey);
+  if (!resource || !rawPod) {
+    return null;
+  }
+
+  const labels = rawPod.metadata?.labels ?? {};
+  const ownerRef = rawPod.metadata?.ownerReferences?.[0];
+  const conditions: K8sPodCondition[] = (rawPod.status?.conditions ?? []).map((c) => ({
+    type: c.type || '',
+    status: c.status || '',
+    ...(c.reason ? { reason: c.reason } : {}),
+    ...(c.message ? { message: c.message } : {}),
+    ...(c.lastTransitionTime ? { lastTransitionTime: c.lastTransitionTime } : {}),
+  }));
+
+  const statusMap = new Map<string, K8sContainerStatus>();
+  for (const cs of rawPod.status?.containerStatuses ?? []) {
+    if (cs.name) statusMap.set(cs.name, cs);
+  }
+
+  const containers: K8sPodContainerDetail[] = (rawPod.spec?.containers ?? []).map((specC) => {
+    const cName = specC.name || '';
+    const st = statusMap.get(cName);
+    let state: 'running' | 'waiting' | 'terminated' = 'running';
+    let stateReason: string | undefined;
+    if (st?.state?.waiting) {
+      state = 'waiting';
+      stateReason = st.state.waiting.reason;
+    } else if (st?.state?.terminated) {
+      state = 'terminated';
+      stateReason = st.state.terminated.reason;
+    }
+    const lastTerminationReason = st?.lastState?.terminated?.reason;
+    const ports = (specC.ports ?? [])
+      .map((p) => p.containerPort)
+      .filter((p): p is number => typeof p === 'number' && Number.isFinite(p));
+
+    return {
+      name: cName,
+      image: specC.image || st?.image || '',
+      ready: Boolean(st?.ready),
+      restartCount: st?.restartCount ?? 0,
+      state,
+      ...(stateReason ? { stateReason } : {}),
+      ...(lastTerminationReason ? { lastTerminationReason } : {}),
+      ...(specC.resources?.requests?.cpu ? { cpuRequest: specC.resources.requests.cpu } : {}),
+      ...(specC.resources?.limits?.cpu ? { cpuLimit: specC.resources.limits.cpu } : {}),
+      ...(specC.resources?.requests?.memory
+        ? { memoryRequest: specC.resources.requests.memory }
+        : {}),
+      ...(specC.resources?.limits?.memory ? { memoryLimit: specC.resources.limits.memory } : {}),
+      ports,
+    };
+  });
+
+  const serviceName = resolvePodServiceName(namespace, name, labels);
+  const history = [...(podHistoryMap.get(podKey) ?? [])];
+
+  const relatedAlerts = store.incidents.filter(
+    (inc) =>
+      inc.status !== 'resolved' &&
+      ((inc.labels?.pod === name &&
+        (!inc.labels?.namespace || inc.labels.namespace === namespace)) ||
+        inc.labels?.resourceId === podId ||
+        inc.service === name ||
+        (serviceName !== null && inc.service === serviceName))
+  );
+
+  const relatedSlos = serviceName
+    ? store.sloStatuses
+        .filter((slo) => slo.service === serviceName)
+        .map((slo) => ({
+          id: slo.id,
+          name: slo.name,
+          status: !slo.compliant
+            ? 'breached'
+            : slo.burnRate5m >= 1.5
+              ? 'warning'
+              : 'compliant',
+        }))
+    : [];
+
+  return {
+    resource,
+    pod: {
+      namespace,
+      name,
+      node: rawPod.spec?.nodeName || '',
+      podIP: rawPod.status?.podIP || '',
+      phase: String(resource.metrics.phase || rawPod.status?.phase || 'Unknown'),
+      qosClass: rawPod.status?.qosClass || 'BestEffort',
+      startTime: rawPod.status?.startTime || rawPod.metadata?.creationTimestamp || '',
+      serviceAccount: rawPod.spec?.serviceAccountName || rawPod.spec?.serviceAccount || 'default',
+      labels,
+      ownerKind: ownerRef?.kind || String(resource.metrics.ownerKind || ''),
+      ownerName: ownerRef?.name || String(resource.metrics.ownerName || ''),
+      conditions,
+      containers,
+    },
+    serviceName,
+    history,
+    relatedAlerts,
+    relatedSlos,
+  };
+}
+
+export async function getK8sPodEvents(
+  namespace: string,
+  name: string
+): Promise<K8sPodEventItem[]> {
+  const config = detectK8sMode();
+  if (config.mode === 'disabled') {
+    return [];
+  }
+
+  const fieldSelector = encodeURIComponent(`involvedObject.name=${name}`);
+  const apiPath = `/api/v1/namespaces/${encodeURIComponent(namespace)}/events?fieldSelector=${fieldSelector}`;
+  const res = await fetchK8sJson<{ items?: K8sEventRaw[] }>(config, apiPath);
+  const items = res.items ?? [];
+
+  return items
+    .map((ev): K8sPodEventItem => {
+      const firstSeen =
+        ev.firstTimestamp || ev.eventTime || ev.metadata?.creationTimestamp || '';
+      const lastSeen =
+        ev.lastTimestamp ||
+        ev.series?.lastObservedTime ||
+        ev.eventTime ||
+        ev.metadata?.creationTimestamp ||
+        firstSeen;
+      const source =
+        [ev.source?.component || ev.reportingComponent, ev.source?.host || ev.reportingInstance]
+          .filter(Boolean)
+          .join('/') || 'kubernetes';
+
+      return {
+        type: ev.type === 'Warning' ? 'Warning' : 'Normal',
+        reason: ev.reason || '',
+        message: ev.message || '',
+        count: ev.count ?? ev.series?.count ?? 1,
+        firstSeen,
+        lastSeen,
+        source,
+      };
+    })
+    .sort((a, b) => Date.parse(b.lastSeen || '0') - Date.parse(a.lastSeen || '0'));
 }

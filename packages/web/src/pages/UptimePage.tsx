@@ -18,6 +18,7 @@ export const UptimePage: React.FC = () => {
   const [newInterval, setNewInterval] = useState(30);
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const [pageError, setPageError] = useState<string | null>(null);
 
   const loadUptime = useCallback(async () => {
     setLoading(true);
@@ -25,6 +26,9 @@ export const UptimePage: React.FC = () => {
       const data = await api.getUptime();
       setMonitors(data.monitors ?? []);
       setSummary(data.summary ?? null);
+      setPageError(null);
+    } catch (err) {
+      setPageError(err instanceof Error ? err.message : 'Failed to load uptime monitors');
     } finally {
       setLoading(false);
     }
@@ -36,17 +40,25 @@ export const UptimePage: React.FC = () => {
 
   const handleCheckNow = async (id: string) => {
     setCheckingId(id);
+    setPageError(null);
     try {
       await api.checkUptimeMonitor(id);
       await loadUptime();
+    } catch (err) {
+      setPageError(err instanceof Error ? err.message : 'Failed to run uptime check');
     } finally {
       setCheckingId(null);
     }
   };
 
   const handleDelete = async (id: string) => {
-    await api.deleteUptimeMonitor(id);
-    await loadUptime();
+    setPageError(null);
+    try {
+      await api.deleteUptimeMonitor(id);
+      await loadUptime();
+    } catch (err) {
+      setPageError(err instanceof Error ? err.message : 'Failed to delete monitor');
+    }
   };
 
   const handleCreate = async (e: React.FormEvent) => {
@@ -95,7 +107,7 @@ export const UptimePage: React.FC = () => {
           <button
             type="button"
             onClick={loadUptime}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#0f1117] px-3 py-1.5 text-xs font-medium text-zinc-200 hover:border-white/25"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-pg-surface px-3 py-1.5 text-xs font-medium text-zinc-200 hover:border-white/25"
           >
             <RefreshCw className="h-3.5 w-3.5" />
             <span>Refresh</span>
@@ -112,20 +124,25 @@ export const UptimePage: React.FC = () => {
       </div>
 
       {/* Summary Tiles */}
+      {pageError && (
+        <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-2.5 text-xs text-red-300">
+          {pageError}
+        </div>
+      )}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <div className="rounded-xl border border-white/[0.08] bg-[#0f1117] p-3.5">
+        <div className="rounded-xl border border-white/[0.08] bg-pg-surface p-3.5">
           <div className="text-[11px] text-zinc-400">Total Monitors</div>
           <div className="mt-1 font-mono text-2xl font-bold text-white tabular-nums">
             {summary?.total ?? monitors.length}
           </div>
         </div>
-        <div className="rounded-xl border border-white/[0.08] bg-[#0f1117] p-3.5">
+        <div className="rounded-xl border border-white/[0.08] bg-pg-surface p-3.5">
           <div className="text-[11px] text-zinc-400">Operational (UP)</div>
           <div className="mt-1 font-mono text-2xl font-bold text-emerald-400 tabular-nums">
             {upCount}
           </div>
         </div>
-        <div className="rounded-xl border border-white/[0.08] bg-[#0f1117] p-3.5">
+        <div className="rounded-xl border border-white/[0.08] bg-pg-surface p-3.5">
           <div className="text-[11px] text-zinc-400">Down / Failing</div>
           <div
             className={`mt-1 font-mono text-2xl font-bold tabular-nums ${
@@ -135,7 +152,7 @@ export const UptimePage: React.FC = () => {
             {downCount}
           </div>
         </div>
-        <div className="rounded-xl border border-white/[0.08] bg-[#0f1117] p-3.5">
+        <div className="rounded-xl border border-white/[0.08] bg-pg-surface p-3.5">
           <div className="text-[11px] text-zinc-400">Avg Response Latency</div>
           <div className="mt-1 font-mono text-2xl font-bold text-cyan-300 tabular-nums">
             {fmt(avgLatency, 0)} ms
@@ -165,18 +182,18 @@ export const UptimePage: React.FC = () => {
             return (
               <div
                 key={mon.id}
-                className="rounded-xl border border-white/[0.08] bg-[#0f1117] p-4"
+                className="rounded-xl border border-white/[0.08] bg-pg-surface p-4"
               >
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2.5">
                       <Badge status={mon.status} pulse={mon.status === 'down'} />
                       <h3 className="text-sm font-semibold text-white">{mon.name}</h3>
-                      <span className="rounded border border-white/10 bg-[#09090b] px-1.5 py-0.5 font-mono text-[10px] text-zinc-400">
+                      <span className="rounded border border-white/10 bg-pg-bg px-1.5 py-0.5 font-mono text-[10px] text-zinc-400">
                         {mon.method} · {mon.intervalSec}s
                       </span>
                       {mon.lastStatusCode !== undefined && (
-                        <span className="rounded border border-white/10 bg-[#09090b] px-1.5 py-0.5 font-mono text-[11px] text-zinc-300">
+                        <span className="rounded border border-white/10 bg-pg-bg px-1.5 py-0.5 font-mono text-[11px] text-zinc-300">
                           HTTP {mon.lastStatusCode}
                         </span>
                       )}
@@ -253,7 +270,7 @@ export const UptimePage: React.FC = () => {
       {/* Add Real URL Monitor Modal */}
       {modalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-xs">
-          <div className="w-full max-w-md rounded-xl border border-white/15 bg-[#0f1117] p-5 shadow-2xl">
+          <div className="w-full max-w-md rounded-xl border border-white/15 bg-pg-surface p-5 shadow-2xl">
             <div className="mb-4 flex items-center justify-between border-b border-white/[0.08] pb-3">
               <h2 className="text-sm font-bold text-white">Add Real HTTP URL Monitor</h2>
               <button
@@ -274,7 +291,7 @@ export const UptimePage: React.FC = () => {
                   value={newName}
                   onChange={(e) => setNewName(e.target.value)}
                   placeholder="Production Public API"
-                  className="w-full rounded-lg border border-white/10 bg-[#09090b] px-3 py-2 text-zinc-100 outline-none focus:border-emerald-500/50"
+                  className="w-full rounded-lg border border-white/10 bg-pg-bg px-3 py-2 text-zinc-100 outline-none focus:border-emerald-500/50"
                 />
               </div>
 
@@ -286,7 +303,7 @@ export const UptimePage: React.FC = () => {
                   value={newUrl}
                   onChange={(e) => setNewUrl(e.target.value)}
                   placeholder="https://example.com/health"
-                  className="w-full rounded-lg border border-white/10 bg-[#09090b] px-3 py-2 font-mono text-zinc-100 outline-none focus:border-emerald-500/50"
+                  className="w-full rounded-lg border border-white/10 bg-pg-bg px-3 py-2 font-mono text-zinc-100 outline-none focus:border-emerald-500/50"
                 />
               </div>
 
@@ -296,7 +313,7 @@ export const UptimePage: React.FC = () => {
                   <select
                     value={newMethod}
                     onChange={(e) => setNewMethod(e.target.value)}
-                    className="w-full rounded-lg border border-white/10 bg-[#09090b] px-2.5 py-2 font-mono text-zinc-100 outline-none"
+                    className="w-full rounded-lg border border-white/10 bg-pg-bg px-2.5 py-2 font-mono text-zinc-100 outline-none"
                   >
                     <option value="GET">GET</option>
                     <option value="HEAD">HEAD</option>
@@ -311,7 +328,7 @@ export const UptimePage: React.FC = () => {
                     max={3600}
                     value={newInterval}
                     onChange={(e) => setNewInterval(Number(e.target.value))}
-                    className="w-full rounded-lg border border-white/10 bg-[#09090b] px-3 py-2 font-mono text-zinc-100 outline-none focus:border-emerald-500/50"
+                    className="w-full rounded-lg border border-white/10 bg-pg-bg px-3 py-2 font-mono text-zinc-100 outline-none focus:border-emerald-500/50"
                   />
                 </div>
               </div>
