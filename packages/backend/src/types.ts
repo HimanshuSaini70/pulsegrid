@@ -72,6 +72,34 @@ export interface InfraResource {
   lastSeen: string;
 }
 
+export type K8sCollectorMode = 'in-cluster' | 'proxy' | 'disabled';
+export type K8sProvider = 'kind' | 'gke' | 'eks' | 'aks' | 'openshift' | 'unknown';
+
+export interface K8sNamespaceSummary {
+  name: string;
+  pods: number;
+  runningPods: number;
+  deployments: number;
+}
+
+export interface K8sSummary {
+  connected: boolean;
+  mode: K8sCollectorMode;
+  error?: string;
+  cluster: {
+    name: string;
+    provider: K8sProvider;
+    version: string;
+    nodeCount: number;
+    namespaceCount: number;
+    podCount: number;
+    runningPods: number;
+    deploymentCount: number;
+  };
+  namespaces: K8sNamespaceSummary[];
+  lastSyncAt: string | null;
+}
+
 export interface InfraSummary {
   total: number;
   healthy: number;
@@ -220,7 +248,15 @@ export interface AlertRule {
   id: string;
   name: string;
   service: string;
-  metric: 'errorRate' | 'p95Ms' | 'cpuPercent' | 'memoryPercent' | 'uptimeDown' | 'burnRate';
+  metric:
+    | 'errorRate'
+    | 'p95Ms'
+    | 'cpuPercent'
+    | 'memoryPercent'
+    | 'uptimeDown'
+    | 'burnRate'
+    | 'k8sPodCrashLoop'
+    | 'k8sNodeNotReady';
   condition: '>' | '>=' | '<';
   threshold: number;
   severity: AlertSeverity;

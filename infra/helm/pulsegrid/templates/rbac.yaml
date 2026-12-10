@@ -1,0 +1,32 @@
+{{- $createControlPlaneRBAC := and .Values.controlPlane.enabled .Values.controlPlane.serviceAccount.create -}}
+{{- $createCollectorRBAC := and .Values.otelCollector.enabled .Values.otelCollector.serviceAccount.create -}}
+{{- if or $createControlPlaneRBAC $createCollectorRBAC }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "pulsegrid.clusterRoleName" . }}
+  labels:
+    {{- include "pulsegrid.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources:
+      - pods
+      - nodes
+      - nodes/proxy
+      - nodes/stats
+      - namespaces
+      - services
+      - events
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["apps"]
+    resources:
+      - deployments
+      - replicasets
+      - statefulsets
+      - daemonsets
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["batch"]
+    resources:
+      - jobs
+    verbs: ["get", "list", "watch"]
+{{- end }}

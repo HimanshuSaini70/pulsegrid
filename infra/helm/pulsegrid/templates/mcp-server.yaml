@@ -18,6 +18,10 @@ spec:
         app.kubernetes.io/name: {{ include "pulsegrid.name" . }}
         app.kubernetes.io/component: mcp-server
     spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       containers:
         - name: mcp-server
           image: "{{ .Values.mcpServer.image.repository }}:{{ .Values.mcpServer.image.tag }}"
@@ -26,12 +30,16 @@ spec:
             - name: mcp-http
               containerPort: {{ .Values.mcpServer.service.port }}
           env:
+            - name: MCP_PORT
+              value: {{ .Values.mcpServer.service.port | quote }}
+            - name: PULSEGRID_API_URL
+              value: "http://{{ include "pulsegrid.fullname" . }}-control-plane:{{ .Values.controlPlane.service.apiPort }}"
             {{- range $k, $v := .Values.mcpServer.env }}
+            {{- if and (ne $k "MCP_PORT") (ne $k "PULSEGRID_API_URL") }}
             - name: {{ $k }}
               value: {{ $v | quote }}
             {{- end }}
-            - name: PULSEGRID_API_URL
-              value: "http://{{ include "pulsegrid.fullname" . }}-control-plane:{{ .Values.controlPlane.service.apiPort }}"
+            {{- end }}
           livenessProbe:
             httpGet:
               path: /health
@@ -63,4 +71,7 @@ spec:
     - name: mcp-http
       port: {{ .Values.mcpServer.service.port }}
       targetPort: mcp-http
+      {{- if and (eq .Values.mcpServer.service.type "NodePort") .Values.mcpServer.service.nodePort }}
+      nodePort: {{ .Values.mcpServer.service.nodePort }}
+      {{- end }}
 {{- end }}

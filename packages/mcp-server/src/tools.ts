@@ -318,6 +318,30 @@ export const TOOL_CATALOG: ToolCatalogEntry[] = [
       },
     ],
   },
+  {
+    name: 'get_kubernetes_overview',
+    title: 'Get Kubernetes Cluster Overview',
+    description:
+      'Retrieve live Kubernetes cluster summary (provider, version, node/namespace/pod/deployment counts, per-namespace status) and filtered Kubernetes nodes, pods, or deployments.',
+    category: 'infrastructure',
+    method: 'GET',
+    endpoint: '/api/k8s/summary | /api/infra?type=k8s',
+    readOnly: true,
+    parameters: [
+      {
+        name: 'namespace',
+        type: 'string',
+        required: false,
+        description: 'Optional Kubernetes namespace filter (e.g., shoplite, kube-system)',
+      },
+      {
+        name: 'subtype',
+        type: 'node | pod | deployment',
+        required: false,
+        description: 'Optional Kubernetes resource subtype filter (node, pod, deployment)',
+      },
+    ],
+  },
 ];
 
 export function getPulseGridApiUrl(): string {
@@ -853,6 +877,48 @@ export function registerPulseGridCapabilities(server: McpServer): void {
       runApiTool(() =>
         callPulseGridApi(`/api/integrations/${encodeURIComponent(integrationId)}/snippet`)
       )
+  );
+
+  // 15. get_kubernetes_overview
+  server.registerTool(
+    'get_kubernetes_overview',
+    {
+      title: 'Get Kubernetes Cluster Overview',
+      description:
+        'Retrieve live Kubernetes cluster summary (connection state, mode, provider, version, node/namespace/pod/deployment counts, per-namespace pod breakdown) along with Kubernetes nodes, pods, and deployments.',
+      inputSchema: {
+        namespace: z
+          .string()
+          .optional()
+          .describe('Optional Kubernetes namespace filter (e.g., shoplite, kube-system)'),
+        subtype: z
+          .enum(['node', 'pod', 'deployment'])
+          .optional()
+          .describe('Optional Kubernetes resource subtype filter: node, pod, or deployment'),
+      },
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+      },
+    },
+    async ({ namespace, subtype }) =>
+      runApiTool(async () => {
+        const [summary, infra] = await Promise.all([
+          callPulseGridApi('/api/k8s/summary'),
+          callPulseGridApi('/api/infra', {
+            query: {
+              type: 'k8s',
+              subtype,
+              namespace,
+            },
+          }),
+        ]);
+        return {
+          summary,
+          resources: (infra as { resources?: unknown[] }).resources ?? [],
+        };
+      })
   );
 
   // Register 3 MCP Resources

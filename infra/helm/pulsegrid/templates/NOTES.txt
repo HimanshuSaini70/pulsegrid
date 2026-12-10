@@ -1,0 +1,44 @@
+PulseGrid has been deployed to namespace: {{ .Release.Namespace }}
+{{- if .Values.clusterName }}
+Cluster Name: {{ .Values.clusterName }}
+{{- end }}
+
+{{- if .Values.controlPlane.enabled }}
+
+1. PulseGrid Web Console & API:
+{{- if .Values.controlPlane.ingress.enabled }}
+  URL: http{{ if .Values.controlPlane.ingress.tls }}s{{ end }}://{{ .Values.controlPlane.ingress.host | default "<ingress-host>" }}
+{{- else if eq .Values.controlPlane.service.type "NodePort" }}
+  NodePort: {{ .Values.controlPlane.service.nodePort | default "<assigned-nodePort>" }}
+  If using kind with extraPortMappings or Node IP:
+    export NODE_IP=$(kubectl get nodes -o jsonpath='{.items[0].status.addresses[0].address}')
+    echo "http://${NODE_IP}:{{ .Values.controlPlane.service.nodePort }}"
+  Or port-forward locally:
+    kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "pulsegrid.fullname" . }}-control-plane 4101:{{ .Values.controlPlane.service.apiPort }}
+    Open http://localhost:4101
+{{- else }}
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "pulsegrid.fullname" . }}-control-plane 4101:{{ .Values.controlPlane.service.apiPort }}
+  Open http://localhost:4101
+{{- end }}
+{{- else }}
+
+1. Multi-Cluster Agent Mode (controlPlane.enabled=false):
+   Telemetry is forwarded via OTel Collector to: {{ .Values.otelCollector.gateway.endpoint | default "<not-configured>" }}
+{{- end }}
+
+{{- if and .Values.mcpServer.enabled .Values.modules.mcp }}
+
+2. PulseGrid AI-Agent MCP Server:
+{{- if eq .Values.mcpServer.service.type "NodePort" }}
+  NodePort: {{ .Values.mcpServer.service.nodePort | default "<assigned-nodePort>" }} (endpoint: /mcp, health: /health)
+{{- end }}
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "pulsegrid.fullname" . }}-mcp-server 4102:{{ .Values.mcpServer.service.port }}
+  MCP Streamable HTTP: http://localhost:4102/mcp
+{{- end }}
+
+{{- if .Values.otelCollector.enabled }}
+
+3. Instrument Kubernetes Workloads (OTLP):
+  OTEL_EXPORTER_OTLP_ENDPOINT=http://{{ include "pulsegrid.fullname" . }}-otel-collector.{{ .Release.Namespace }}.svc.cluster.local:{{ .Values.otelCollector.ports.otlpHttp }}
+  (gRPC endpoint: {{ include "pulsegrid.fullname" . }}-otel-collector.{{ .Release.Namespace }}.svc.cluster.local:{{ .Values.otelCollector.ports.otlpGrpc }})
+{{- end }}

@@ -81,6 +81,15 @@ export async function runAllUptimeProbes(): Promise<void> {
 let uptimeTimer: NodeJS.Timeout | null = null;
 
 export function startUptimeRunner(): void {
+  const mcpHealthUrl = process.env.MCP_HEALTH_URL?.trim();
+  if (mcpHealthUrl) {
+    const mcpMonitor = store.uptimeMonitors.find((m) => m.id === 'mon-mcp-http');
+    if (mcpMonitor) {
+      mcpMonitor.url = mcpHealthUrl;
+      mcpMonitor.sslDaysRemaining = mcpHealthUrl.startsWith('https://') ? 82 : null;
+    }
+  }
+
   // Delay initial run slightly so Express server is already bound on :4101
   setTimeout(() => {
     void runAllUptimeProbes();

@@ -1,18 +1,50 @@
-# PulseGrid Lightweight Kubernetes Collector Profile (for kind / local K8s clusters)
-# Deploys only the OTel Collector Agent forwarding telemetry to the host PulseGrid gateway.
+# PulseGrid Full In-Cluster Profile for local kind (Kubernetes in Docker)
+# Deploys Control Plane, MCP Server, and OTel Collector DaemonSet with dual export
+# (in-cluster Control Plane + optional host OTel gateway at 172.18.0.1:4317).
 
-controlPlane:
-  enabled: false
-
-mcpServer:
-  enabled: false
+clusterName: kind-local
 
 integrations:
   kubernetes: true
+  containerLogs: true
+
+controlPlane:
+  enabled: true
+  service:
+    type: NodePort
+    nodePort: 30410
+  persistence:
+    enabled: true
+    size: 1Gi
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 384Mi
+
+mcpServer:
+  enabled: true
+  service:
+    type: NodePort
+    nodePort: 30412
+  resources:
+    requests:
+      cpu: 10m
+      memory: 48Mi
+    limits:
+      cpu: 200m
+      memory: 128Mi
 
 otelCollector:
-  mode: deployment
+  mode: daemonset
   memoryLimitMib: 200
+  containerLogs:
+    includeNamespaces:
+      - pulsegrid-system
+  gateway:
+    endpoint: "172.18.0.1:4317"
   resources:
     requests:
       cpu: 50m

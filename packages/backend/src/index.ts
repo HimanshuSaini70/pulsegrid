@@ -4,6 +4,7 @@ import path from 'node:path';
 import cors from 'cors';
 import express, { Request, Response } from 'express';
 import { collectHostTelemetry, startHostCollector } from './collector/hostCollector.js';
+import { startK8sCollector } from './collector/k8sCollector.js';
 import { ingestOtlpLogs, ingestOtlpMetrics, ingestOtlpTraces } from './collector/otlpIngest.js';
 import { probeMonitor, startUptimeRunner } from './collector/uptimeRunner.js';
 import {
@@ -74,9 +75,16 @@ function buildOverviewResponse(): OverviewResponse {
 
   const infraList = Array.from(store.infraResources.values());
   const activeHosts = infraList.filter((r) => r.type === 'vm').length;
-  const k8sPods = infraList.filter((r) => r.id.startsWith('k8s-pod-'));
-  const totalPods = Math.max(k8sPods.length, 2);
-  const healthyPods = k8sPods.filter((p) => p.status === 'healthy').length;
+  let totalPods: number;
+  let healthyPods: number;
+  if (store.k8sSummary.connected) {
+    totalPods = store.k8sSummary.cluster.podCount;
+    healthyPods = store.k8sSummary.cluster.runningPods;
+  } else {
+    const k8sPods = infraList.filter((r) => r.id.startsWith('k8s-pod-'));
+    totalPods = Math.max(k8sPods.length, 2);
+    healthyPods = k8sPods.filter((p) => p.status === 'healthy').length;
+  }
 
   const uptimeAvg =
     store.uptimeMonitors.length > 0
@@ -272,10 +280,16 @@ app.get('/api/integrations/:id/snippet', (req: Request, res: Response) => {
 });
 
 // ---------------------------------------------------------------------------
-// Infrastructure, Metrics, Traces, Topology, Logs
+// Kubernetes & Infrastructure, Metrics, Traces, Topology, Logs
 // ---------------------------------------------------------------------------
+app.get('/api/k8s/summary', (_req: Request, res: Response) => {
+  res.json(store.k8sSummary);
+});
+
 app.get('/api/infra', (req: Request, res: Response) => {
   const typeParam = String(req.query.type || 'all').toLowerCase();
+  const subtypeParam = String(req.query.subtype || '').trim().toLowerCase();
+  const namespaceParam = String(req.query.namespace || '').trim();
   const allResources = Array.from(store.infraResources.values());
 
   const byType: Record<string, number> = {
@@ -297,8 +311,14 @@ app.get('/api/infra', (req: Request, res: Response) => {
     else critical += 1;
   }
 
-  const filtered =
+  let filtered =
     typeParam === 'all' ? allResources : allResources.filter((r) => r.type === typeParam);
+  if (subtypeParam && subtypeParam !== 'all') {
+    filtered = filtered.filter((r) => r.subtype.toLowerCase() === subtypeParam);
+  }
+  if (namespaceParam && namespaceParam !== 'all') {
+    filtered = filtered.filter((r) => r.labels?.namespace === namespaceParam);
+  }
 
   res.json({
     resources: filtered,
@@ -672,7 +692,7 @@ app.post('/api/query/promql', async (req: Request, res: Response) => {
 });
 
 // ---------------------------------------------------------------------------
-// MCP Tool Execution Bridge (14 Observability & Control Tools)
+// MCP Tool Execution Bridge (15 Observability & Control Tools)
 // ---------------------------------------------------------------------------
 const MCP_TOOL_CATALOG = [
   { name: 'get_cluster_overview', description: 'Get cluster KPIs, service health, active alerts, and RCA summary' },
@@ -683,6 +703,7 @@ const MCP_TOOL_CATALOG = [
   { name: 'get_trace_by_id', description: 'Inspect full span waterfall and correlated logs for a traceId' },
   { name: 'get_service_topology', description: 'Get live microservice dependency graph nodes and edges' },
   { name: 'list_infra_resources', description: 'Inspect VMs, Kubernetes pods, Docker, Redis, Postgres, and Cloud nodes' },
+  { name: 'get_kubernetes_overview', description: 'Get Kubernetes cluster summary, namespaces, and nodes/pods/deployments' },
   { name: 'get_uptime_status', description: 'Retrieve synthetic HTTP monitor statuses and run optional probe check' },
   { name: 'get_slo_burn_rates', description: 'Evaluate all SLOs, error budgets, and 5m/1h/6h burn rates' },
   { name: 'list_active_alerts', description: 'List firing, acknowledged, and resolved alerts plus alert rules' },
@@ -798,10 +819,37 @@ app.post('/api/mcp/execute', async (req: Request, res: Response) => {
     case 'get_infra':
     case 'get_infrastructure': {
       const type = String(args.type || 'all').toLowerCase();
-      const all = Array.from(store.infraResources.values());
+      const subtype = String(args.subtype || '').trim().toLowerCase();
+      const namespace = String(args.namespace || '').trim();
+      let resources = Array.from(store.infraResources.values());
+      if (type !== 'all') resources = resources.filter((r) => r.type === type);
+      if (subtype && subtype !== 'all') {
+        resources = resources.filter((r) => r.subtype.toLowerCase() === subtype);
+      }
+      if (namespace && namespace !== 'all') {
+        resources = resources.filter((r) => r.labels?.namespace === namespace);
+      }
       result = {
-        resources: type === 'all' ? all : all.filter((r) => r.type === type),
+        resources,
         host: store.hostMetrics,
+      };
+      break;
+    }
+    case 'get_kubernetes_overview':
+    case 'get_k8s_overview':
+    case 'k8s_overview': {
+      const subtype = String(args.subtype || '').trim().toLowerCase();
+      const namespace = String(args.namespace || '').trim();
+      let resources = Array.from(store.infraResources.values()).filter((r) => r.type === 'k8s');
+      if (subtype && subtype !== 'all') {
+        resources = resources.filter((r) => r.subtype.toLowerCase() === subtype);
+      }
+      if (namespace && namespace !== 'all') {
+        resources = resources.filter((r) => r.labels?.namespace === namespace);
+      }
+      result = {
+        summary: store.k8sSummary,
+        resources,
       };
       break;
     }
@@ -961,7 +1009,9 @@ app.use('/v1/{*path}', (req: Request, res: Response) => {
 // ---------------------------------------------------------------------------
 // Static SPA Fallback (packages/web/dist)
 // ---------------------------------------------------------------------------
-const webDistDir = path.resolve(REPO_ROOT, 'packages/web/dist');
+const webDistDir = process.env.WEB_DIST_DIR
+  ? path.resolve(process.env.WEB_DIST_DIR)
+  : path.resolve(REPO_ROOT, 'packages/web/dist');
 const webIndexPath = path.join(webDistDir, 'index.html');
 if (fs.existsSync(webIndexPath)) {
   app.use(express.static(webDistDir));
@@ -982,6 +1032,7 @@ async function bootstrap(): Promise<void> {
   runEngines();
 
   startHostCollector();
+  startK8sCollector();
   startWorkloadSimulator();
   startUptimeRunner();
   startExternalBackendPoller();

@@ -1,21 +1,25 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, Plus, RefreshCw, Target, X } from 'lucide-react';
 import { api } from '../api/client';
 import { Badge } from '../components/Badge';
-import type { SloItem } from '../types';
+import { usePulseGrid } from '../context/PulseGridContext';
+import type { SloStatus } from '../types';
+import { fmt } from '../utils/format';
 
 export const SloPage: React.FC = () => {
-  const [slos, setSlos] = useState<SloItem[]>([]);
+  const { overview } = usePulseGrid();
+  const [slos, setSlos] = useState<SloStatus[]>([]);
   const [loading, setLoading] = useState(true);
   const [modalOpen, setModalOpen] = useState(false);
 
   const [name, setName] = useState('');
-  const [service, setService] = useState('checkout-service');
+  const [service, setService] = useState('shoplite-api');
   const [type, setType] = useState<'availability' | 'latency'>('availability');
-  const [targetPct, setTargetPct] = useState(99.9);
-  const [windowVal, setWindowVal] = useState('30d');
-  const [latencyThresholdMs, setLatencyThresholdMs] = useState(250);
+  const [targetPercent, setTargetPercent] = useState(99.9);
+  const [windowDays, setWindowDays] = useState(30);
+  const [thresholdMs, setThresholdMs] = useState(250);
   const [submitting, setSubmitting] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
 
   const loadSlos = useCallback(async () => {
     setLoading(true);
@@ -31,27 +35,45 @@ export const SloPage: React.FC = () => {
     loadSlos();
   }, [loadSlos]);
 
+  const serviceOptions = useMemo(() => {
+    const set = new Set<string>([
+      'api-gateway',
+      'auth-service',
+      'checkout-service',
+      'payments-service',
+      'inventory-service',
+    ]);
+    for (const s of overview?.services ?? []) set.add(s.name);
+    for (const s of slos) set.add(s.service);
+    return Array.from(set).sort();
+  }, [overview?.services, slos]);
+
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
+    setFormError(null);
     setSubmitting(true);
     try {
       await api.createSlo({
         name: name.trim() || `${service} ${type} SLO`,
         service,
         type,
-        targetPct: Number(targetPct),
-        window: windowVal,
-        latencyThresholdMs: type === 'latency' ? Number(latencyThresholdMs) : undefined,
+        targetPercent: Number(targetPercent),
+        windowDays: Number(windowDays) || 30,
+        ...(type === 'latency' ? { thresholdMs: Number(thresholdMs) || 250 } : {}),
       });
       setModalOpen(false);
       setName('');
       await loadSlos();
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Failed to create SLO');
     } finally {
       setSubmitting(false);
     }
   };
 
-  const fastBurning = slos.filter((s) => s.burnRate5m >= 2 || s.errorBudgetRemainingPct < 25);
+  const fastBurning = slos.filter(
+    (s) => (s.burnRate5m ?? 0) >= 2 || (s.errorBudgetRemainingPercent ?? 100) < 25
+  );
 
   return (
     <div className="space-y-6">
@@ -107,9 +129,15 @@ export const SloPage: React.FC = () => {
       ) : (
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
           {slos.map((slo) => {
-            const budget = Math.max(0, Math.min(100, slo.errorBudgetRemainingPct));
+            const budgetRaw = slo.errorBudgetRemainingPercent ?? 0;
+            const budget = Number.isFinite(budgetRaw) ? Math.max(0, Math.min(100, budgetRaw)) : 0;
             const barColor =
               budget < 20 ? 'bg-rose-500' : budget < 50 ? 'bg-amber-400' : 'bg-emerald-400';
+            const badgeStatus = slo.compliant
+              ? 'healthy'
+              : budget < 20
+              ? 'critical'
+              : 'degraded';
 
             return (
               <div
@@ -120,18 +148,22 @@ export const SloPage: React.FC = () => {
                   <div>
                     <div className="flex flex-wrap items-center gap-2">
                       <h3 className="text-sm font-semibold text-white">{slo.name}</h3>
-                      <Badge status={slo.status} pulse={slo.status !== 'healthy'} />
+                      <Badge
+                        status={badgeStatus}
+                        label={slo.compliant ? 'COMPLIANT' : 'BREACHING'}
+                        pulse={!slo.compliant}
+                      />
                     </div>
                     <div className="mt-1 font-mono text-[11px] text-zinc-400">
-                      {slo.service} · {slo.type.toUpperCase()} · window {slo.window}
-                      {slo.latencyThresholdMs ? ` · <${slo.latencyThresholdMs}ms` : ''}
+                      {slo.service} · {slo.type.toUpperCase()} · {slo.windowDays}d window
+                      {slo.thresholdMs ? ` · <${slo.thresholdMs}ms` : ''}
                     </div>
                   </div>
                   <div className="text-right font-mono tabular-nums">
-                    <div className="text-lg font-bold text-white">
-                      {slo.currentPct.toFixed(2)}%
+                    <div className="text-lg font-bold text-white">{fmt(slo.currentSli, 2)}%</div>
+                    <div className="text-[10px] text-zinc-500">
+                      Target {fmt(slo.targetPercent, 2)}%
                     </div>
-                    <div className="text-[10px] text-zinc-500">Target {slo.targetPct}%</div>
                   </div>
                 </div>
 
@@ -148,7 +180,7 @@ export const SloPage: React.FC = () => {
                           : 'text-emerald-400'
                       }
                     >
-                      {budget.toFixed(1)}%
+                      {fmt(budget, 1)}%
                     </span>
                   </div>
                   <div className="h-2 w-full overflow-hidden rounded-full bg-zinc-800">
@@ -173,18 +205,24 @@ export const SloPage: React.FC = () => {
                       <div className="text-[10px] text-zinc-500">{b.label}</div>
                       <div
                         className={`mt-0.5 font-semibold ${
-                          b.val >= 6
+                          (b.val ?? 0) >= 6
                             ? 'text-rose-400'
-                            : b.val >= 2
+                            : (b.val ?? 0) >= 2
                             ? 'text-amber-300'
                             : 'text-emerald-400'
                         }`}
                       >
-                        {b.val.toFixed(2)}x
+                        {fmt(b.val, 2)}x
                       </div>
                     </div>
                   ))}
                 </div>
+
+                {slo.policyAction && (
+                  <div className="rounded-lg border border-white/[0.06] bg-[#09090b] px-3 py-2 font-mono text-[11px] text-zinc-300">
+                    Policy: <span className="text-cyan-300">{slo.policyAction}</span>
+                  </div>
+                )}
               </div>
             );
           })}
@@ -227,11 +265,11 @@ export const SloPage: React.FC = () => {
                     onChange={(e) => setService(e.target.value)}
                     className="w-full rounded-lg border border-white/10 bg-[#09090b] px-2.5 py-2 font-mono text-zinc-100 outline-none"
                   >
-                    <option value="api-gateway">api-gateway</option>
-                    <option value="auth-service">auth-service</option>
-                    <option value="checkout-service">checkout-service</option>
-                    <option value="payments-service">payments-service</option>
-                    <option value="inventory-service">inventory-service</option>
+                    {serviceOptions.map((svc) => (
+                      <option key={svc} value={svc}>
+                        {svc}
+                      </option>
+                    ))}
                   </select>
                 </div>
 
@@ -254,23 +292,23 @@ export const SloPage: React.FC = () => {
                   <input
                     type="number"
                     step="0.01"
-                    min={80}
+                    min={50}
                     max={99.999}
-                    value={targetPct}
-                    onChange={(e) => setTargetPct(Number(e.target.value))}
+                    value={targetPercent}
+                    onChange={(e) => setTargetPercent(Number(e.target.value))}
                     className="w-full rounded-lg border border-white/10 bg-[#09090b] px-3 py-2 font-mono text-zinc-100 outline-none"
                   />
                 </div>
                 <div>
                   <label className="mb-1 block text-zinc-400">Compliance Window</label>
                   <select
-                    value={windowVal}
-                    onChange={(e) => setWindowVal(e.target.value)}
+                    value={windowDays}
+                    onChange={(e) => setWindowDays(Number(e.target.value))}
                     className="w-full rounded-lg border border-white/10 bg-[#09090b] px-2.5 py-2 font-mono text-zinc-100 outline-none"
                   >
-                    <option value="7d">7d</option>
-                    <option value="28d">28d</option>
-                    <option value="30d">30d</option>
+                    <option value={7}>7 days</option>
+                    <option value={28}>28 days</option>
+                    <option value={30}>30 days</option>
                   </select>
                 </div>
               </div>
@@ -281,10 +319,16 @@ export const SloPage: React.FC = () => {
                   <input
                     type="number"
                     min={10}
-                    value={latencyThresholdMs}
-                    onChange={(e) => setLatencyThresholdMs(Number(e.target.value))}
+                    value={thresholdMs}
+                    onChange={(e) => setThresholdMs(Number(e.target.value))}
                     className="w-full rounded-lg border border-white/10 bg-[#09090b] px-3 py-2 font-mono text-zinc-100 outline-none"
                   />
+                </div>
+              )}
+
+              {formError && (
+                <div className="rounded border border-rose-500/40 bg-rose-500/10 p-2 text-rose-300">
+                  {formError}
                 </div>
               )}
 

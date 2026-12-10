@@ -331,6 +331,15 @@ export function evaluateRca(): RcaReport {
     );
     const worstSvc = rankedServices[0];
 
+    const realK8sPodsUnhealthy = Array.from(store.infraResources.values()).filter(
+      (r) =>
+        r.type === 'k8s' &&
+        r.subtype === 'pod' &&
+        r.labels?.source === 'kubernetes-api' &&
+        (r.status === 'critical' || store.hasRecentPodRestart(r.id))
+    );
+    const addedK8sPodComponents = new Set<string>();
+
     let stepNum = 1;
     const primaryOtlpService =
       implicatedDep?.span.service ||
@@ -430,18 +439,106 @@ export function evaluateRca(): RcaReport {
         signal: 'metric',
         detail: `errorRate=${worstSvc.errorRate}%, p95=${worstSvc.p95Ms}ms, p99=${worstSvc.p99Ms}ms.`,
       });
-    } else if (unhealthyInfra.length > 0) {
-      const infra = unhealthyInfra[0];
-      rootCauseService = infra.name;
-      rootCauseTitle = `Infrastructure Resource ${infra.status.toUpperCase()}: ${infra.name}`;
-      confidencePercent = 88;
-      summary = `Host/container ${infra.name} is ${infra.status} (CPU ${infra.cpuPercent}%, Memory ${infra.memoryPercent}%).`;
-      causalChain.push({
-        step: stepNum++,
-        component: infra.name,
-        signal: 'infra',
-        detail: `CPU=${infra.cpuPercent}%, Memory=${infra.memoryPercent}%, Disk=${infra.diskPercent}%.`,
+    } else if (unhealthyInfra.length > 0 || realK8sPodsUnhealthy.length > 0) {
+      const k8sPod = realK8sPodsUnhealthy[0];
+      if (k8sPod) {
+        const ns = k8sPod.labels.namespace || 'default';
+        const phase = String(k8sPod.metrics.phase || k8sPod.status);
+        const restarts = Number(k8sPod.metrics.restarts ?? 0);
+        rootCauseService = k8sPod.name;
+        rootCauseTitle = `Kubernetes Pod ${phase}: ${k8sPod.name}`;
+        confidencePercent = 93;
+        summary = `Kubernetes pod ${ns}/${k8sPod.name} is in ${phase} with ${restarts} restart(s) (ready=${k8sPod.metrics.ready ?? '0/1'}).`;
+        causalChain.push({
+          step: stepNum++,
+          component: k8sPod.name,
+          signal: 'infra',
+          detail: `Pod ${ns}/${k8sPod.name} phase=${phase}, restarts=${restarts}, ready=${k8sPod.metrics.ready ?? '0/1'}.`,
+        });
+        addedK8sPodComponents.add(k8sPod.name);
+        remediations.push(
+          {
+            title: `Inspect Events & Pod Spec for ${ns}/${k8sPod.name}`,
+            command: `kubectl describe pod ${k8sPod.name} -n ${ns}`,
+            priority: 'high',
+          },
+          {
+            title: `Tail Previous Container Logs for ${ns}/${k8sPod.name}`,
+            command: `kubectl logs ${k8sPod.name} -n ${ns} --previous --tail=100`,
+            priority: 'medium',
+          }
+        );
+      } else {
+        const infra = unhealthyInfra[0];
+        rootCauseService = infra.name;
+        rootCauseTitle = `Infrastructure Resource ${infra.status.toUpperCase()}: ${infra.name}`;
+        confidencePercent = 88;
+        summary = `Host/container ${infra.name} is ${infra.status} (CPU ${infra.cpuPercent}%, Memory ${infra.memoryPercent}%).`;
+        causalChain.push({
+          step: stepNum++,
+          component: infra.name,
+          signal: 'infra',
+          detail: `CPU=${infra.cpuPercent}%, Memory=${infra.memoryPercent}%, Disk=${infra.diskPercent}%.`,
+        });
+      }
+    }
+
+    // Correlate unhealthy/restarting K8s pods in affected namespaces or matching service names
+    if (realK8sPodsUnhealthy.length > 0) {
+      const affectedNamespaces = new Set<string>();
+      for (const tr of candidateTraces) {
+        for (const sp of tr.spans) {
+          const ns = sp.tags['k8s.namespace.name'];
+          if (ns !== undefined && String(ns).trim()) {
+            affectedNamespaces.add(String(ns).trim());
+          }
+        }
+      }
+      for (const l of recentErrors) {
+        const ns = l.attributes['k8s.namespace.name'];
+        if (ns !== undefined && String(ns).trim()) {
+          affectedNamespaces.add(String(ns).trim());
+        }
+      }
+      for (const al of firingAlerts) {
+        if (al.labels.namespace) {
+          affectedNamespaces.add(al.labels.namespace);
+        }
+      }
+
+      const candidateNames = new Set<string>([
+        ...affectedSet,
+        rootCauseService,
+        primaryOtlpService,
+      ]);
+
+      const matchingK8sPods = realK8sPodsUnhealthy.filter((pod) => {
+        if (addedK8sPodComponents.has(pod.name)) return false;
+        const podNs = pod.labels.namespace || '';
+        if (podNs && affectedNamespaces.has(podNs)) return true;
+        const ownerName = String(pod.metrics.ownerName || '').toLowerCase();
+        const podNameLower = pod.name.toLowerCase();
+        for (const svc of candidateNames) {
+          const s = svc.toLowerCase();
+          if (s && s !== 'unknown-service' && (podNameLower.includes(s) || ownerName.includes(s) || s.includes(podNameLower))) {
+            return true;
+          }
+        }
+        return false;
       });
+
+      for (const pod of matchingK8sPods.slice(0, 3)) {
+        const ns = pod.labels.namespace || 'default';
+        const phase = String(pod.metrics.phase || pod.status);
+        const restarts = Number(pod.metrics.restarts ?? 0);
+        addedK8sPodComponents.add(pod.name);
+        causalChain.push({
+          step: stepNum++,
+          component: pod.name,
+          signal: 'infra',
+          detail: `Kubernetes pod ${ns}/${pod.name} is ${phase} (restarts=${restarts}, ready=${pod.metrics.ready ?? '0/1'}).`,
+        });
+      }
     }
 
     // Trace upstream callers via topology edges

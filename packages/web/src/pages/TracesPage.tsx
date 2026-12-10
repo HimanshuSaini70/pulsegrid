@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { GitBranch, RefreshCw, Search } from 'lucide-react';
 import {
@@ -13,20 +13,12 @@ import {
 import { api } from '../api/client';
 import { Badge } from '../components/Badge';
 import { TraceWaterfall } from '../components/TraceWaterfall';
-import type { MetricPoint, TraceSummary } from '../types';
-
-const SERVICES = [
-  '',
-  'api-gateway',
-  'auth-service',
-  'checkout-service',
-  'payments-service',
-  'inventory-service',
-  'redis-cache',
-  'postgres-primary',
-];
+import { usePulseGrid } from '../context/PulseGridContext';
+import type { MetricSeriesPoint, ServiceStats, TraceRecord, TraceSummary } from '../types';
+import { fmt, fmtTime } from '../utils/format';
 
 export const TracesPage: React.FC = () => {
+  const { overview } = usePulseGrid();
   const [searchParams, setSearchParams] = useSearchParams();
   const queryTraceId = searchParams.get('traceId') || '';
 
@@ -34,15 +26,16 @@ export const TracesPage: React.FC = () => {
   const [minDurationMs, setMinDurationMs] = useState('');
   const [errorsOnly, setErrorsOnly] = useState(false);
 
-  const [metrics, setMetrics] = useState<MetricPoint[]>([]);
+  const [series, setSeries] = useState<MetricSeriesPoint[]>([]);
+  const [metricServices, setMetricServices] = useState<ServiceStats[]>([]);
   const [traces, setTraces] = useState<TraceSummary[]>([]);
-  const [selectedTrace, setSelectedTrace] = useState<TraceSummary | null>(null);
+  const [selectedTrace, setSelectedTrace] = useState<TraceRecord | TraceSummary | null>(null);
   const [loading, setLoading] = useState(true);
 
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const [m, t] = await Promise.all([
+      const [mRes, tList] = await Promise.all([
         api.getMetrics(service, 60),
         api.getTraces({
           service: service || undefined,
@@ -51,8 +44,9 @@ export const TracesPage: React.FC = () => {
           limit: 50,
         }),
       ]);
-      setMetrics(m);
-      setTraces(t);
+      setSeries(mRes.series ?? []);
+      setMetricServices(mRes.services ?? []);
+      setTraces(tList);
     } finally {
       setLoading(false);
     }
@@ -66,7 +60,7 @@ export const TracesPage: React.FC = () => {
     if (queryTraceId) {
       api
         .getTraceById(queryTraceId)
-        .then(setSelectedTrace)
+        .then((res) => setSelectedTrace(res.trace))
         .catch(() => {
           const found = traces.find((tr) => tr.traceId === queryTraceId);
           if (found) setSelectedTrace(found);
@@ -74,7 +68,7 @@ export const TracesPage: React.FC = () => {
     } else if (!selectedTrace && traces.length > 0) {
       api
         .getTraceById(traces[0].traceId)
-        .then(setSelectedTrace)
+        .then((res) => setSelectedTrace(res.trace))
         .catch(() => setSelectedTrace(traces[0]));
     }
   }, [queryTraceId, traces, selectedTrace]);
@@ -82,21 +76,32 @@ export const TracesPage: React.FC = () => {
   const handleSelectTrace = async (trace: TraceSummary) => {
     setSearchParams({ traceId: trace.traceId });
     try {
-      const full = await api.getTraceById(trace.traceId);
-      setSelectedTrace(full);
+      const res = await api.getTraceById(trace.traceId);
+      setSelectedTrace(res.trace);
     } catch {
       setSelectedTrace(trace);
     }
   };
 
-  const chartData = metrics.map((m) => ({
-    ...m,
-    time: new Date(m.timestamp).toLocaleTimeString([], {
-      hour12: false,
-      minute: '2-digit',
-      second: '2-digit',
-    }),
-  }));
+  const serviceOptions = useMemo(() => {
+    const set = new Set<string>();
+    for (const s of metricServices) set.add(s.name);
+    for (const s of overview?.services ?? []) set.add(s.name);
+    for (const t of traces) {
+      set.add(t.rootService);
+      for (const s of t.services ?? []) set.add(s);
+    }
+    return Array.from(set).sort();
+  }, [metricServices, overview?.services, traces]);
+
+  const chartData = useMemo(
+    () =>
+      series.map((m) => ({
+        ...m,
+        label: m.time || fmtTime(m.ts),
+      })),
+    [series]
+  );
 
   return (
     <div className="space-y-6">
@@ -130,7 +135,7 @@ export const TracesPage: React.FC = () => {
             className="rounded-lg border border-white/10 bg-[#09090b] px-2.5 py-1.5 font-mono text-xs text-zinc-200 outline-none focus:border-cyan-500/50"
           >
             <option value="">All Services</option>
-            {SERVICES.filter(Boolean).map((s) => (
+            {serviceOptions.map((s) => (
               <option key={s} value={s}>
                 {s}
               </option>
@@ -180,7 +185,7 @@ export const TracesPage: React.FC = () => {
           <ResponsiveContainer width="100%" height="100%">
             <LineChart data={chartData}>
               <CartesianGrid stroke="rgba(255,255,255,0.06)" strokeDasharray="3 3" />
-              <XAxis dataKey="time" stroke="#71717a" fontSize={10} />
+              <XAxis dataKey="label" stroke="#71717a" fontSize={10} />
               <YAxis stroke="#71717a" fontSize={10} unit="ms" />
               <Tooltip
                 contentStyle={{
@@ -190,9 +195,31 @@ export const TracesPage: React.FC = () => {
                   borderRadius: '8px',
                 }}
               />
-              <Line type="monotone" dataKey="p50Ms" name="P50" stroke="#10b981" dot={false} isAnimationActive={false} />
-              <Line type="monotone" dataKey="p95Ms" name="P95" stroke="#22d3ee" strokeWidth={2} dot={false} isAnimationActive={false} />
-              <Line type="monotone" dataKey="p99Ms" name="P99" stroke="#f43f5e" dot={false} isAnimationActive={false} />
+              <Line
+                type="monotone"
+                dataKey="p50"
+                name="P50 (ms)"
+                stroke="#10b981"
+                dot={false}
+                isAnimationActive={false}
+              />
+              <Line
+                type="monotone"
+                dataKey="p95"
+                name="P95 (ms)"
+                stroke="#22d3ee"
+                strokeWidth={2}
+                dot={false}
+                isAnimationActive={false}
+              />
+              <Line
+                type="monotone"
+                dataKey="p99"
+                name="P99 (ms)"
+                stroke="#f43f5e"
+                dot={false}
+                isAnimationActive={false}
+              />
             </LineChart>
           </ResponsiveContainer>
         </div>
@@ -212,7 +239,7 @@ export const TracesPage: React.FC = () => {
               <th className="px-4 py-3 font-semibold">Status</th>
               <th className="px-4 py-3 font-semibold">Spans</th>
               <th className="px-4 py-3 font-semibold text-right">Duration</th>
-              <th className="px-4 py-3 font-semibold text-right">Timestamp</th>
+              <th className="px-4 py-3 font-semibold text-right">Start Time</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-white/[0.06]">
@@ -231,7 +258,7 @@ export const TracesPage: React.FC = () => {
             ) : (
               traces.map((tr) => {
                 const isSelected = selectedTrace?.traceId === tr.traceId;
-                const isErr = tr.status === 'error' || tr.hasError;
+                const isErr = tr.hasError;
                 return (
                   <tr
                     key={tr.traceId}
@@ -248,8 +275,8 @@ export const TracesPage: React.FC = () => {
                     </td>
                     <td className="px-4 py-2.5">
                       <Badge
-                        status={(tr.source || 'SIM').toLowerCase() === 'otlp' ? 'otlp' : 'sim'}
-                        label={tr.source || 'SIM'}
+                        status={(tr.source || 'simulator').toLowerCase() === 'otlp' ? 'otlp' : 'sim'}
+                        label={tr.source || 'simulator'}
                       />
                     </td>
                     <td className="px-4 py-2.5">
@@ -259,10 +286,10 @@ export const TracesPage: React.FC = () => {
                       {tr.spanCount}
                     </td>
                     <td className="px-4 py-2.5 text-right font-mono font-semibold text-zinc-100 tabular-nums">
-                      {tr.durationMs.toFixed(1)} ms
+                      {fmt(tr.durationMs, 1)} ms
                     </td>
                     <td className="px-4 py-2.5 text-right font-mono text-zinc-500">
-                      {new Date(tr.timestamp).toLocaleTimeString()}
+                      {fmtTime(tr.startTimeMs)}
                     </td>
                   </tr>
                 );

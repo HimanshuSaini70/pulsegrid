@@ -14,22 +14,13 @@ import { api } from '../api/client';
 import { Badge } from '../components/Badge';
 import { usePulseGrid } from '../context/PulseGridContext';
 import type { LogEntry } from '../types';
+import { fmtTime } from '../utils/format';
 
 const SEVERITIES = ['', 'INFO', 'WARN', 'ERROR', 'DEBUG'];
-const SERVICES = [
-  '',
-  'api-gateway',
-  'auth-service',
-  'checkout-service',
-  'payments-service',
-  'inventory-service',
-  'redis-cache',
-  'postgres-primary',
-];
 
 export const LogsPage: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams();
-  const { latestLogs } = usePulseGrid();
+  const { latestLogs, overview } = usePulseGrid();
 
   const [q, setQ] = useState('');
   const [severity, setSeverity] = useState('');
@@ -37,6 +28,7 @@ export const LogsPage: React.FC = () => {
   const [traceIdFilter, setTraceIdFilter] = useState(searchParams.get('traceId') || '');
   const [paused, setPaused] = useState(false);
   const [logs, setLogs] = useState<LogEntry[]>([]);
+  const [totalLogs, setTotalLogs] = useState<number>(0);
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
   const [loading, setLoading] = useState(true);
 
@@ -50,14 +42,15 @@ export const LogsPage: React.FC = () => {
   const loadLogs = useCallback(async () => {
     setLoading(true);
     try {
-      const data = await api.getLogs({
+      const res = await api.getLogs({
         q: q || undefined,
         severity: severity || undefined,
         service: service || undefined,
         traceId: traceIdFilter || undefined,
         limit: 100,
       });
-      setLogs(data);
+      setLogs(res.logs ?? []);
+      setTotalLogs(res.total ?? (res.logs?.length ?? 0));
     } finally {
       setLoading(false);
     }
@@ -66,6 +59,14 @@ export const LogsPage: React.FC = () => {
   useEffect(() => {
     loadLogs();
   }, [loadLogs]);
+
+  const serviceOptions = useMemo(() => {
+    const set = new Set<string>();
+    for (const s of overview?.services ?? []) set.add(s.name);
+    for (const l of logs) if (l.service) set.add(l.service);
+    for (const l of latestLogs) if (l.service) set.add(l.service);
+    return Array.from(set).sort();
+  }, [overview?.services, logs, latestLogs]);
 
   // Merge SSE live logs when tailing is active
   const displayedLogs = useMemo(() => {
@@ -95,19 +96,15 @@ export const LogsPage: React.FC = () => {
       { time: string; INFO: number; WARN: number; ERROR: number; DEBUG: number }
     >();
     for (const l of [...displayedLogs].reverse()) {
-      const time = new Date(l.timestamp).toLocaleTimeString([], {
-        hour12: false,
-        minute: '2-digit',
-        second: '2-digit',
-      });
+      const time = fmtTime(l.timestamp);
       if (!buckets.has(time)) {
         buckets.set(time, { time, INFO: 0, WARN: 0, ERROR: 0, DEBUG: 0 });
       }
       const b = buckets.get(time)!;
-      const sev = l.severity.toUpperCase();
-      if (sev === 'ERROR' || sev === 'FATAL') b.ERROR += 1;
-      else if (sev === 'WARN' || sev === 'WARNING') b.WARN += 1;
-      else if (sev === 'DEBUG' || sev === 'TRACE') b.DEBUG += 1;
+      const sev = (l.severity || 'INFO').toUpperCase();
+      if (sev === 'ERROR') b.ERROR += 1;
+      else if (sev === 'WARN') b.WARN += 1;
+      else if (sev === 'DEBUG') b.DEBUG += 1;
       else b.INFO += 1;
     }
     return Array.from(buckets.values()).slice(-24);
@@ -187,7 +184,7 @@ export const LogsPage: React.FC = () => {
           className="rounded-lg border border-white/10 bg-[#09090b] px-2.5 py-1.5 font-mono text-xs text-zinc-200 outline-none focus:border-emerald-500/50"
         >
           <option value="">All Services</option>
-          {SERVICES.filter(Boolean).map((s) => (
+          {serviceOptions.map((s) => (
             <option key={s} value={s}>
               {s}
             </option>
@@ -227,7 +224,7 @@ export const LogsPage: React.FC = () => {
         <div className="mb-3 flex items-center justify-between">
           <h2 className="text-sm font-semibold text-white">Log Volume by Severity</h2>
           <span className="font-mono text-xs text-zinc-400 tabular-nums">
-            {displayedLogs.length} events shown
+            {displayedLogs.length} shown ({totalLogs} matched)
           </span>
         </div>
         <div className="h-64 w-full">
@@ -278,7 +275,7 @@ export const LogsPage: React.FC = () => {
                     )}
                   </span>
                   <span className="font-mono text-[11px] text-zinc-500 tabular-nums">
-                    {new Date(log.timestamp).toLocaleTimeString()}
+                    {fmtTime(log.timestamp)}
                   </span>
                   <Badge status={log.severity} />
                   <span className="rounded bg-white/[0.06] px-1.5 py-0.5 font-mono text-[11px] text-zinc-200">
@@ -307,9 +304,10 @@ export const LogsPage: React.FC = () => {
                           timestamp: log.timestamp,
                           severity: log.severity,
                           service: log.service,
+                          host: log.host,
+                          source: log.source,
                           traceId: log.traceId,
                           spanId: log.spanId,
-                          host: log.host,
                           message: log.message,
                           attributes: log.attributes ?? {},
                         },

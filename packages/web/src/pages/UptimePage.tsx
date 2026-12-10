@@ -1,17 +1,20 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Globe, Play, Plus, RefreshCw, Trash2, X } from 'lucide-react';
+import { Globe, Play, Plus, RefreshCw, ShieldCheck, Trash2, X } from 'lucide-react';
 import { api } from '../api/client';
 import { Badge } from '../components/Badge';
-import type { UptimeMonitor } from '../types';
+import type { UptimeCheck, UptimeMonitor, UptimeSummary } from '../types';
+import { fmt, fmtTime } from '../utils/format';
 
 export const UptimePage: React.FC = () => {
   const [monitors, setMonitors] = useState<UptimeMonitor[]>([]);
+  const [summary, setSummary] = useState<UptimeSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [checkingId, setCheckingId] = useState<string | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
 
   const [newName, setNewName] = useState('');
   const [newUrl, setNewUrl] = useState('https://httpbin.org/status/200');
+  const [newMethod, setNewMethod] = useState('GET');
   const [newInterval, setNewInterval] = useState(30);
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -20,7 +23,8 @@ export const UptimePage: React.FC = () => {
     setLoading(true);
     try {
       const data = await api.getUptime();
-      setMonitors(data);
+      setMonitors(data.monitors ?? []);
+      setSummary(data.summary ?? null);
     } finally {
       setLoading(false);
     }
@@ -53,7 +57,8 @@ export const UptimePage: React.FC = () => {
       await api.createUptimeMonitor({
         name: newName.trim() || newUrl,
         url: newUrl.trim(),
-        intervalSeconds: Number(newInterval) || 30,
+        method: newMethod,
+        intervalSec: Number(newInterval) || 30,
       });
       setModalOpen(false);
       setNewName('');
@@ -65,12 +70,13 @@ export const UptimePage: React.FC = () => {
     }
   };
 
-  const upCount = monitors.filter((m) => m.status === 'up' || m.status === 'healthy').length;
-  const downCount = monitors.filter((m) => m.status === 'down' || m.status === 'critical').length;
+  const upCount = summary?.up ?? monitors.filter((m) => m.status === 'up').length;
+  const downCount = summary?.down ?? monitors.filter((m) => m.status === 'down').length;
   const avgLatency =
-    monitors.length > 0
-      ? Math.round(monitors.reduce((acc, m) => acc + (m.latencyMs || 0), 0) / monitors.length)
-      : 0;
+    summary?.avgLatencyMs ??
+    (monitors.length > 0
+      ? Math.round(monitors.reduce((acc, m) => acc + (m.avgLatencyMs || 0), 0) / monitors.length)
+      : 0);
 
   return (
     <div className="space-y-6">
@@ -81,7 +87,7 @@ export const UptimePage: React.FC = () => {
             <span>Synthetic Uptime &amp; Blackbox Probes</span>
           </h1>
           <p className="mt-1 text-xs text-zinc-400">
-            Real HTTP/TLS endpoint probes with 90-bar heartbeat SLA history
+            Real HTTP/TLS endpoint probes with live check heartbeat history
           </p>
         </div>
 
@@ -110,7 +116,7 @@ export const UptimePage: React.FC = () => {
         <div className="rounded-xl border border-white/[0.08] bg-[#0f1117] p-3.5">
           <div className="text-[11px] text-zinc-400">Total Monitors</div>
           <div className="mt-1 font-mono text-2xl font-bold text-white tabular-nums">
-            {monitors.length}
+            {summary?.total ?? monitors.length}
           </div>
         </div>
         <div className="rounded-xl border border-white/[0.08] bg-[#0f1117] p-3.5">
@@ -132,7 +138,7 @@ export const UptimePage: React.FC = () => {
         <div className="rounded-xl border border-white/[0.08] bg-[#0f1117] p-3.5">
           <div className="text-[11px] text-zinc-400">Avg Response Latency</div>
           <div className="mt-1 font-mono text-2xl font-bold text-cyan-300 tabular-nums">
-            {avgLatency} ms
+            {fmt(avgLatency, 0)} ms
           </div>
         </div>
       </div>
@@ -143,12 +149,17 @@ export const UptimePage: React.FC = () => {
       ) : (
         <div className="space-y-3.5">
           {monitors.map((mon) => {
-            const bars: UptimeMonitor['history'] = (
-              mon.history && mon.history.length > 0
-                ? mon.history
-                : Array.from({ length: 90 }, (): UptimeMonitor['history'][number] => ({
-                    status: mon.status as 'up' | 'down' | 'degraded',
-                  }))
+            const bars: UptimeCheck[] = (
+              mon.checks && mon.checks.length > 0
+                ? mon.checks
+                : [
+                    {
+                      timestamp: mon.lastCheckedAt,
+                      status: mon.status,
+                      latencyMs: mon.avgLatencyMs,
+                      statusCode: mon.lastStatusCode,
+                    },
+                  ]
             ).slice(-90);
 
             return (
@@ -159,14 +170,20 @@ export const UptimePage: React.FC = () => {
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2.5">
-                      <Badge
-                        status={mon.status}
-                        pulse={mon.status === 'down' || mon.status === 'critical'}
-                      />
+                      <Badge status={mon.status} pulse={mon.status === 'down'} />
                       <h3 className="text-sm font-semibold text-white">{mon.name}</h3>
-                      {mon.statusCode !== undefined && (
+                      <span className="rounded border border-white/10 bg-[#09090b] px-1.5 py-0.5 font-mono text-[10px] text-zinc-400">
+                        {mon.method} · {mon.intervalSec}s
+                      </span>
+                      {mon.lastStatusCode !== undefined && (
                         <span className="rounded border border-white/10 bg-[#09090b] px-1.5 py-0.5 font-mono text-[11px] text-zinc-300">
-                          HTTP {mon.statusCode}
+                          HTTP {mon.lastStatusCode}
+                        </span>
+                      )}
+                      {mon.sslDaysRemaining !== null && mon.sslDaysRemaining !== undefined && (
+                        <span className="inline-flex items-center gap-1 rounded border border-emerald-500/25 bg-emerald-500/10 px-1.5 py-0.5 font-mono text-[10px] text-emerald-300">
+                          <ShieldCheck className="h-3 w-3" />
+                          TLS {mon.sslDaysRemaining}d
                         </span>
                       )}
                     </div>
@@ -175,9 +192,9 @@ export const UptimePage: React.FC = () => {
 
                   <div className="flex flex-wrap items-center gap-3">
                     <div className="text-right font-mono text-xs tabular-nums">
-                      <div className="font-semibold text-cyan-300">{mon.latencyMs} ms</div>
+                      <div className="font-semibold text-cyan-300">{fmt(mon.avgLatencyMs, 0)} ms</div>
                       <div className="text-[10px] text-zinc-500">
-                        24h: {(mon.uptime24h ?? 99.98).toFixed(2)}%
+                        24h: {fmt(mon.uptime24h, 2)}%
                       </div>
                     </div>
 
@@ -202,29 +219,29 @@ export const UptimePage: React.FC = () => {
                   </div>
                 </div>
 
-                {/* 90-bar Heartbeat History */}
+                {/* Heartbeat History */}
                 <div className="mt-3.5">
                   <div className="flex h-6 items-end gap-[2px]">
                     {bars.map((bar, idx) => {
                       const st = String(bar.status).toLowerCase();
                       const barColor =
-                        st === 'down' || st === 'critical' || st === '0'
+                        st === 'down'
                           ? 'bg-rose-500'
                           : st === 'degraded'
                           ? 'bg-amber-400'
                           : 'bg-emerald-500/85';
                       return (
                         <div
-                          key={idx}
-                          title={`Check #${idx + 1}: ${bar.status}${bar.latencyMs ? ` (${bar.latencyMs}ms)` : ''}`}
+                          key={`${bar.timestamp}-${idx}`}
+                          title={`${fmtTime(bar.timestamp)} · ${bar.status} · ${bar.latencyMs}ms (HTTP ${bar.statusCode})${bar.error ? ` — ${bar.error}` : ''}`}
                           className={`h-full flex-1 rounded-[1px] transition hover:opacity-80 ${barColor}`}
                         />
                       );
                     })}
                   </div>
                   <div className="mt-1 flex justify-between font-mono text-[10px] text-zinc-500">
-                    <span>90 checks ago</span>
-                    <span>Last checked: {new Date(mon.lastCheckedAt).toLocaleTimeString()}</span>
+                    <span>{bars.length} recent probes</span>
+                    <span>Last checked: {fmtTime(mon.lastCheckedAt)}</span>
                   </div>
                 </div>
               </div>
@@ -273,16 +290,30 @@ export const UptimePage: React.FC = () => {
                 />
               </div>
 
-              <div>
-                <label className="mb-1 block text-zinc-400">Probe Interval (seconds)</label>
-                <input
-                  type="number"
-                  min={10}
-                  max={3600}
-                  value={newInterval}
-                  onChange={(e) => setNewInterval(Number(e.target.value))}
-                  className="w-full rounded-lg border border-white/10 bg-[#09090b] px-3 py-2 font-mono text-zinc-100 outline-none focus:border-emerald-500/50"
-                />
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="mb-1 block text-zinc-400">HTTP Method</label>
+                  <select
+                    value={newMethod}
+                    onChange={(e) => setNewMethod(e.target.value)}
+                    className="w-full rounded-lg border border-white/10 bg-[#09090b] px-2.5 py-2 font-mono text-zinc-100 outline-none"
+                  >
+                    <option value="GET">GET</option>
+                    <option value="HEAD">HEAD</option>
+                    <option value="POST">POST</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-zinc-400">Probe Interval (seconds)</label>
+                  <input
+                    type="number"
+                    min={5}
+                    max={3600}
+                    value={newInterval}
+                    onChange={(e) => setNewInterval(Number(e.target.value))}
+                    className="w-full rounded-lg border border-white/10 bg-[#09090b] px-3 py-2 font-mono text-zinc-100 outline-none focus:border-emerald-500/50"
+                  />
+                </div>
               </div>
 
               {formError && (

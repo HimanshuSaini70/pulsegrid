@@ -1,0 +1,64 @@
+# PulseGrid Production Profile for Amazon EKS
+# Override clusterName with your EKS cluster name: --set clusterName=my-eks-cluster
+
+clusterName: eks-prod-cluster
+
+integrations:
+  kubernetes: true
+  containerLogs: true
+
+otelCollector:
+  mode: daemonset
+  memoryLimitMib: 400
+  resourceDetectors:
+    - env
+    - eks
+    - ec2
+  containerLogs:
+    includeNamespaces: [] # Collect all namespaces except kube-system
+  gateway:
+    endpoint: ""
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
+controlPlane:
+  enabled: true
+  service:
+    type: ClusterIP
+  persistence:
+    enabled: true
+    size: 10Gi
+    storageClass: gp3
+  # Uncomment to expose via AWS Load Balancer Controller (ALB Ingress)
+  # ingress:
+  #   enabled: true
+  #   className: alb
+  #   host: pulsegrid.example.com
+  #   annotations:
+  #     alb.ingress.kubernetes.io/scheme: internet-facing
+  #     alb.ingress.kubernetes.io/target-type: ip
+  #     alb.ingress.kubernetes.io/listen-ports: '[{"HTTPS":443}]'
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      cpu: 1000m
+      memory: 1Gi
+
+mcpServer:
+  enabled: true
+  service:
+    type: ClusterIP
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi

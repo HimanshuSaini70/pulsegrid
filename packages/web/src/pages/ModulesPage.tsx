@@ -4,13 +4,13 @@ import { api } from '../api/client';
 import { Badge } from '../components/Badge';
 import { CodeBlock } from '../components/CodeBlock';
 import { usePulseGrid } from '../context/PulseGridContext';
-import type { GeneratedConfigPayload } from '../types';
+import type { GeneratedConfigs } from '../types';
 
-type ConfigTab = 'docker' | 'otel' | 'prometheus' | 'helm';
+type ConfigTab = 'docker' | 'otel' | 'prometheus' | 'helm' | 'env';
 
 export const ModulesPage: React.FC = () => {
   const { modules, toggleModule, refreshModules } = usePulseGrid();
-  const [config, setConfig] = useState<GeneratedConfigPayload | null>(null);
+  const [config, setConfig] = useState<GeneratedConfigs | null>(null);
   const [activeTab, setActiveTab] = useState<ConfigTab>('docker');
   const [busyId, setBusyId] = useState<string | null>(null);
 
@@ -39,7 +39,9 @@ export const ModulesPage: React.FC = () => {
   };
 
   const getTabCode = (): { code: string; language: string; filename: string; title: string } => {
-    const enabledList = modules.filter((m) => m.enabled).map((m) => m.id);
+    const enabledList =
+      config?.enabledProfiles ??
+      modules.filter((m) => m.enabled).map((m) => m.dockerProfile || m.id);
     switch (activeTab) {
       case 'docker':
         return {
@@ -47,9 +49,8 @@ export const ModulesPage: React.FC = () => {
           filename: 'docker-compose-run.sh',
           language: 'bash',
           code:
-            config?.dockerComposeCli ||
-            config?.cliCommand ||
-            `docker compose ${enabledList.map((m) => `--profile ${m}`).join(' ')} up -d`,
+            config?.dockerComposeCmd ||
+            `docker compose -f deploy/docker-compose.yml ${enabledList.map((m) => `--profile ${m}`).join(' ')} up -d`,
         };
       case 'otel':
         return {
@@ -57,9 +58,8 @@ export const ModulesPage: React.FC = () => {
           filename: 'otel-collector-config.yaml',
           language: 'yaml',
           code:
-            config?.otelCollectorConfig ||
-            config?.otelConfig ||
-            `receivers:\n  otlp:\n    protocols:\n      http:\n        endpoint: 0.0.0.0:4101\n# Enabled modules: ${enabledList.join(', ')}`,
+            config?.otelCollectorYaml ||
+            `receivers:\n  otlp:\n    protocols:\n      http:\n        endpoint: 0.0.0.0:4318\n# Enabled profiles: ${enabledList.join(', ')}`,
         };
       case 'prometheus':
         return {
@@ -67,7 +67,7 @@ export const ModulesPage: React.FC = () => {
           filename: 'prometheus.yml',
           language: 'yaml',
           code:
-            config?.prometheusConfig ||
+            config?.prometheusYaml ||
             `global:\n  scrape_interval: 15s\nscrape_configs:\n  - job_name: pulsegrid-control-plane\n    static_configs:\n      - targets: ['localhost:4101']`,
         };
       case 'helm':
@@ -76,8 +76,17 @@ export const ModulesPage: React.FC = () => {
           filename: 'values.yaml',
           language: 'yaml',
           code:
-            config?.helmValues ||
+            config?.helmValuesYaml ||
             `modules:\n${modules.map((m) => `  ${m.id}:\n    enabled: ${m.enabled}`).join('\n')}`,
+        };
+      case 'env':
+        return {
+          title: '.env Configuration',
+          filename: '.env',
+          language: 'bash',
+          code:
+            config?.envFile ||
+            `PULSEGRID_ENABLED_MODULES=${enabledList.join(',')}\nOTLP_PORT=4101`,
         };
     }
   };
@@ -124,12 +133,13 @@ export const ModulesPage: React.FC = () => {
             <div>
               <div className="flex items-start justify-between gap-3">
                 <div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <h3 className="text-sm font-semibold text-white">{mod.name}</h3>
-                    <Badge status={mod.enabled ? 'enabled' : 'disabled'} />
+                    <Badge status={mod.status || (mod.enabled ? 'enabled' : 'disabled')} />
                   </div>
                   <div className="mt-0.5 font-mono text-[11px] text-zinc-500">
-                    id: {mod.id} {mod.category ? `· ${mod.category}` : ''}
+                    id: {mod.id} · {mod.category}
+                    {mod.port ? ` · :${mod.port}` : ''}
                   </div>
                 </div>
 
@@ -154,14 +164,14 @@ export const ModulesPage: React.FC = () => {
               <p className="mt-2.5 text-xs leading-relaxed text-zinc-400">{mod.description}</p>
             </div>
 
-            {mod.containers && mod.containers.length > 0 && (
+            {mod.features && mod.features.length > 0 && (
               <div className="mt-3 flex flex-wrap gap-1.5 border-t border-white/[0.06] pt-2.5">
-                {mod.containers.map((c) => (
+                {mod.features.map((f) => (
                   <span
-                    key={c}
+                    key={f}
                     className="rounded bg-white/[0.04] px-1.5 py-0.5 font-mono text-[10px] text-zinc-400"
                   >
-                    {c}
+                    {f}
                   </span>
                 ))}
               </div>
@@ -177,6 +187,9 @@ export const ModulesPage: React.FC = () => {
             <h2 className="text-sm font-semibold text-white">Live Generated Deployment Manifests</h2>
             <p className="text-[11px] text-zinc-400">
               Automatically synchronized with your active module selection
+              {config?.enabledProfiles && config.enabledProfiles.length > 0
+                ? ` (${config.enabledProfiles.length} active profiles)`
+                : ''}
             </p>
           </div>
           <div className="flex flex-wrap gap-1.5 rounded-lg border border-white/[0.08] bg-[#09090b] p-1">
@@ -186,6 +199,7 @@ export const ModulesPage: React.FC = () => {
                 { id: 'otel', label: 'otel-collector-config.yaml' },
                 { id: 'prometheus', label: 'prometheus.yml' },
                 { id: 'helm', label: 'helm values.yaml' },
+                { id: 'env', label: '.env' },
               ] as Array<{ id: ConfigTab; label: string }>
             ).map((t) => (
               <button

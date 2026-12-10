@@ -3,16 +3,16 @@ import { Code2, Plug, Search, X } from 'lucide-react';
 import { api } from '../api/client';
 import { Badge } from '../components/Badge';
 import { CodeBlock } from '../components/CodeBlock';
-import type { IntegrationItem, IntegrationSnippet } from '../types';
+import type { IntegrationConfig, IntegrationSnippet } from '../types';
 
 export const IntegrationsPage: React.FC = () => {
-  const [integrations, setIntegrations] = useState<IntegrationItem[]>([]);
+  const [integrations, setIntegrations] = useState<IntegrationConfig[]>([]);
   const [category, setCategory] = useState('All');
   const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<string | null>(null);
 
-  const [detailItem, setDetailItem] = useState<IntegrationItem | null>(null);
+  const [detailItem, setDetailItem] = useState<IntegrationConfig | null>(null);
   const [snippet, setSnippet] = useState<IntegrationSnippet | null>(null);
   const [loadingSnippet, setLoadingSnippet] = useState(false);
 
@@ -46,23 +46,24 @@ export const IntegrationsPage: React.FC = () => {
         !q ||
         item.name.toLowerCase().includes(q) ||
         item.description.toLowerCase().includes(q) ||
-        item.category.toLowerCase().includes(q);
+        item.category.toLowerCase().includes(q) ||
+        item.tags.some((t) => t.toLowerCase().includes(q));
       return catOk && qOk;
     });
   }, [integrations, category, query]);
 
-  const handleToggle = async (e: React.MouseEvent, id: string) => {
+  const handleToggle = async (e: React.MouseEvent, id: string, currentEnabled: boolean) => {
     e.stopPropagation();
     setBusyId(id);
     try {
-      await api.toggleIntegration(id);
+      await api.toggleIntegration(id, !currentEnabled);
       await loadIntegrations();
     } finally {
       setBusyId(null);
     }
   };
 
-  const openSnippetModal = async (item: IntegrationItem) => {
+  const openSnippetModal = async (item: IntegrationConfig) => {
     setDetailItem(item);
     setSnippet(null);
     setLoadingSnippet(true);
@@ -136,21 +137,19 @@ export const IntegrationsPage: React.FC = () => {
               <div>
                 <div className="flex items-start justify-between gap-2">
                   <div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <h3 className="text-sm font-semibold text-white">{item.name}</h3>
-                      <Badge status={item.enabled ? 'enabled' : 'disabled'} />
+                      <Badge status={item.status || (item.enabled ? 'active' : 'disabled')} />
                     </div>
                     <div className="mt-0.5 font-mono text-[10px] uppercase text-zinc-500">
-                      {item.category}
-                      {item.protocol ? ` · ${item.protocol}` : ''}
-                      {item.port ? ` :${item.port}` : ''}
+                      {item.category} · {item.metricsCount} metrics
                     </div>
                   </div>
 
                   <button
                     type="button"
                     disabled={busyId === item.id}
-                    onClick={(e) => handleToggle(e, item.id)}
+                    onClick={(e) => handleToggle(e, item.id, item.enabled)}
                     aria-label={`Toggle ${item.name}`}
                     className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border transition ${
                       item.enabled
@@ -169,6 +168,19 @@ export const IntegrationsPage: React.FC = () => {
                 </div>
 
                 <p className="mt-2.5 text-xs leading-relaxed text-zinc-400">{item.description}</p>
+
+                {item.tags && item.tags.length > 0 && (
+                  <div className="mt-2.5 flex flex-wrap gap-1">
+                    {item.tags.slice(0, 4).map((tag) => (
+                      <span
+                        key={tag}
+                        className="rounded bg-white/[0.04] px-1.5 py-0.5 font-mono text-[10px] text-zinc-400"
+                      >
+                        #{tag}
+                      </span>
+                    ))}
+                  </div>
+                )}
               </div>
 
               <div className="mt-4 flex items-center justify-between border-t border-white/[0.06] pt-2.5 text-[11px]">
@@ -215,7 +227,6 @@ export const IntegrationsPage: React.FC = () => {
                     language="bash"
                     code={
                       snippet?.installScript ||
-                      snippet?.install ||
                       `# Install PulseGrid ${detailItem.name} collector\npulsegrid integrations enable ${detailItem.id}`
                     }
                   />
@@ -223,8 +234,7 @@ export const IntegrationsPage: React.FC = () => {
                     title="2. Collector YAML Configuration"
                     language="yaml"
                     code={
-                      snippet?.yamlConfig ||
-                      snippet?.config ||
+                      snippet?.configYaml ||
                       `receivers:\n  ${detailItem.id}:\n    collection_interval: 10s`
                     }
                   />
@@ -233,7 +243,6 @@ export const IntegrationsPage: React.FC = () => {
                     language="bash"
                     code={
                       snippet?.verifyCommand ||
-                      snippet?.verify ||
                       `curl -s http://localhost:4101/api/integrations | jq '.integrations[] | select(.id=="${detailItem.id}")'`
                     }
                   />

@@ -40,6 +40,7 @@ const MCP_TOOLS_REFERENCE = [
   { name: 'list_active_alerts', args: '{}', desc: 'Retrieve firing/acked/resolved alert incidents and rule statuses' },
   { name: 'analyze_root_cause', args: '{}', desc: 'Run causal RCA across topology, error bursts, and recent changes' },
   { name: 'inject_chaos_fault', args: '{ "fault": "latency_spike" }', desc: 'Inject or clear controlled chaos faults for game-day testing' },
+  { name: 'get_kubernetes_overview', args: '{ "namespace": "shoplite" }', desc: 'Retrieve live Kubernetes cluster summary, nodes, pods, and deployments' },
 ];
 
 export const DocsPage: React.FC = () => {
@@ -215,7 +216,7 @@ curl -s http://localhost:4101/api/config/generated | jq .`}
         number: '04',
         title: 'Infrastructure Integrations',
         summary: 'Monitor Linux/Windows VMs, Kubernetes clusters, Docker engines, and AWS/GCP/Azure cloud accounts.',
-        keywords: ['linux', 'windows', 'vm', 'kubernetes', 'kind', 'docker', 'aws', 'gcp', 'azure', 'hostmetrics'],
+        keywords: ['linux', 'windows', 'vm', 'kubernetes', 'kind', 'gke', 'eks', 'aks', 'rbac', 'helm', 'ingress', 'docker', 'aws', 'gcp', 'azure', 'hostmetrics'],
         icon: Server,
         content: (
           <div className="space-y-5">
@@ -255,32 +256,57 @@ curl -s http://localhost:4101/api/config/generated | jq .`}
         - namespace: AWS/EC2
           metric_name: CPUUtilization`}
             />
-            <div className="space-y-3 rounded-xl border border-white/[0.08] bg-[#09090b] p-4">
+            <div className="space-y-4 rounded-xl border border-white/[0.08] bg-[#09090b] p-4">
               <h3 className="text-sm font-semibold text-white">
-                Kubernetes / kind Integration
+                Kubernetes: Any Cluster (kind, GKE, EKS, AKS)
               </h3>
               <p className="text-xs leading-relaxed text-zinc-400">
-                Run a lightweight in-cluster OTel Collector Agent in{' '}
+                Deploy the full PulseGrid stack (Control Plane, MCP Server, and OTel Collector DaemonSet) into{' '}
                 <code className="rounded bg-white/[0.06] px-1.5 py-0.5 font-mono text-cyan-300">
                   pulsegrid-system
                 </code>{' '}
                 with{' '}
                 <code className="rounded bg-white/[0.06] px-1.5 py-0.5 font-mono text-emerald-300">
                   k8sattributes
-                </code>{' '}
-                enrichment and{' '}
+                </code>
+                ,{' '}
                 <code className="rounded bg-white/[0.06] px-1.5 py-0.5 font-mono text-emerald-300">
                   kubeletstats
-                </code>{' '}
-                scraping, forwarding telemetry to your host PulseGrid OTel Gateway.
+                </code>
+                , container log tailing, and read-only RBAC (<code className="text-zinc-300">get</code>,{' '}
+                <code className="text-zinc-300">list</code>, <code className="text-zinc-300">watch</code> on
+                nodes, pods, namespaces, services, events, deployments, replicasets, statefulsets, daemonsets, and jobs).
               </p>
               <div className="rounded-lg border border-white/[0.06] bg-[#0f1117] px-3 py-2 font-mono text-xs text-emerald-300">
-                App Pods -&gt; OTel Collector Agent (:4318) -&gt; Host Gateway (:4317) -&gt; Backend/Tempo/Loki/Prometheus
+                App Pods (:4318) -&gt; OTel Collector DaemonSet -&gt; In-Cluster Control Plane (:4101) [+ Optional Gateway (:4317)]
               </div>
               <CodeBlock
-                title="Deploy Collector Agent on kind (Helm)"
+                title="One-Line Helm Install (kind, GKE, EKS, AKS)"
                 language="bash"
-                code={`helm upgrade --install pulsegrid infra/helm/pulsegrid -n pulsegrid-system --create-namespace -f infra/helm/pulsegrid/values-kind.yaml --set otelCollector.gateway.endpoint=172.18.0.1:4317`}
+                code={`# kind (NodePort 30410/30412 + host gateway dual-export)
+helm upgrade --install pulsegrid infra/helm/pulsegrid -n pulsegrid-system --create-namespace -f infra/helm/pulsegrid/values-kind.yaml
+
+# GKE (standard-rwo PVC + gcp detector)
+helm upgrade --install pulsegrid infra/helm/pulsegrid -n pulsegrid-system --create-namespace -f infra/helm/pulsegrid/values-gke.yaml --set clusterName=<your-gke-cluster>
+
+# EKS (gp3 PVC + eks/ec2 detectors)
+helm upgrade --install pulsegrid infra/helm/pulsegrid -n pulsegrid-system --create-namespace -f infra/helm/pulsegrid/values-eks.yaml --set clusterName=<your-eks-cluster>
+
+# AKS (managed-csi PVC + aks/azure detectors)
+helm upgrade --install pulsegrid infra/helm/pulsegrid -n pulsegrid-system --create-namespace -f infra/helm/pulsegrid/values-aks.yaml --set clusterName=<your-aks-cluster>`}
+              />
+              <CodeBlock
+                title="Port-Forward Access & Multi-Cluster Agent Mode"
+                language="bash"
+                code={`# Access Web Console + API via port-forward (or enable controlPlane.ingress in cloud values)
+kubectl -n pulsegrid-system port-forward svc/pulsegrid-control-plane 4101:4101
+
+# Multi-cluster spoke agent (forward to central PulseGrid gateway without local Control Plane)
+helm upgrade --install pulsegrid infra/helm/pulsegrid -n pulsegrid-system --create-namespace \\
+  --set clusterName=spoke-cluster \\
+  --set controlPlane.enabled=false \\
+  --set mcpServer.enabled=false \\
+  --set otelCollector.gateway.endpoint=<central-gateway>:4317`}
               />
               <CodeBlock
                 title="Application Pod Environment Variables"
@@ -289,11 +315,16 @@ curl -s http://localhost:4101/api/config/generated | jq .`}
 OTEL_SERVICE_NAME=<service>`}
               />
               <p className="text-xs text-zinc-400">
-                See{' '}
+                Ensure GHCR packages (<code className="text-cyan-300">ghcr.io/himanshusaini70/pulsegrid-control-plane</code>{' '}
+                and <code className="text-cyan-300">pulsegrid-mcp-server</code>) are public, or pass{' '}
+                <code className="rounded bg-white/[0.06] px-1.5 py-0.5 font-mono text-zinc-300">
+                  --set imagePullSecrets[0].name=&lt;secret&gt;
+                </code>
+                . See{' '}
                 <code className="rounded bg-white/[0.06] px-1.5 py-0.5 font-mono text-cyan-300">
                   examples/shoplite
                 </code>{' '}
-                for a complete Kubernetes / kind demo workload pre-configured with these environment variables.
+                for a pre-configured Kubernetes / kind demo workload.
               </p>
             </div>
           </div>
@@ -425,13 +456,13 @@ alertmanager:
         id: 'mcp-ai-agents',
         number: '08',
         title: 'MCP Server for AI Agents',
-        summary: 'Copyable JSON configs for Antigravity, Claude Desktop, Cursor, and Windsurf + complete 14-tool reference.',
+        summary: 'Copyable JSON configs for Antigravity, Claude Desktop, Cursor, and Windsurf + complete 15-tool reference.',
         keywords: ['mcp', 'ai', 'agent', 'antigravity', 'claude', 'cursor', 'windsurf', 'tools'],
         icon: Bot,
         content: (
           <div className="space-y-5">
             <p className="text-sm leading-relaxed text-zinc-300">
-              PulseGrid ships a dedicated Model Context Protocol (MCP) server exposing 14 live
+              PulseGrid ships a dedicated Model Context Protocol (MCP) server exposing 15 live
               observability tools so AI coding &amp; SRE agents can query metrics, inspect traces,
               read correlated logs, check SLO burn rates, and execute causal RCA directly.
             </p>

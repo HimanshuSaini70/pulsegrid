@@ -142,28 +142,73 @@ helm upgrade --install pulsegrid ./infra/helm/pulsegrid \
 
 All module and integration flags are configurable in [`infra/helm/pulsegrid/values.yaml`](infra/helm/pulsegrid/values.yaml).
 
-### Kubernetes / kind Integration
+### Kubernetes: Any Cluster (kind, GKE, EKS, AKS)
 
-For local **kind** (Kubernetes in Docker) clusters, deploy the lightweight OTel Collector Agent inside the cluster using [`infra/helm/pulsegrid/values-kind.yaml`](infra/helm/pulsegrid/values-kind.yaml) and forward all Kubernetes pod & kubelet telemetry to the host PulseGrid OTel Gateway:
+PulseGrid deploys cleanly onto any Kubernetes distribution—local **kind** or managed **GKE**, **EKS**, and **AKS**—with an in-cluster **Control Plane** (`:4101`, serving both Web UI and API/OTLP HTTP + Kubernetes API collector), **MCP Server** (`:4102`), and **OTel Collector DaemonSet** (node hostmetrics, `kubeletstats`, `k8sattributes`, and container logs from `/var/log/pods`).
 
 ```
-App Pods -> OTel Collector Agent (:4318) -> Host Gateway (:4317) -> Backend/Tempo/Loki/Prometheus
+App Pods (:4318 HTTP / :4317 gRPC)
+   │
+   ▼
+OTel Collector DaemonSet (pulsegrid-otel-collector)
+   ├──► In-Cluster Control Plane (:4101 /v1/*) ──► Web UI + API + K8s Collector
+   └──► Optional Upstream Gateway (otelCollector.gateway.endpoint)
 ```
 
-1. **Install the PulseGrid OTel Collector Agent into `pulsegrid-system`:**
+#### Read-Only RBAC
+
+The Helm chart provisions dedicated `ServiceAccount`s (`pulsegrid-control-plane` and `pulsegrid-otel-collector`) bound to a single **read-only `ClusterRole`** granting only `get`, `list`, and `watch` on `pods`, `nodes`, `nodes/proxy`, `nodes/stats`, `namespaces`, `services`, `events`, `deployments`, `replicasets`, `statefulsets`, `daemonsets`, and `jobs`.
+
+#### One-Line Helm Install per Provider
 
 ```bash
-helm upgrade --install pulsegrid infra/helm/pulsegrid -n pulsegrid-system --create-namespace -f infra/helm/pulsegrid/values-kind.yaml --set otelCollector.gateway.endpoint=172.18.0.1:4317
+# 1. kind (NodePort 30410/30412 + host gateway dual-export + pulsegrid-system logs)
+helm upgrade --install pulsegrid ./infra/helm/pulsegrid -n pulsegrid-system --create-namespace -f infra/helm/pulsegrid/values-kind.yaml
+
+# 2. Google Kubernetes Engine (GKE — standard-rwo PVC + gcp detector)
+helm upgrade --install pulsegrid ./infra/helm/pulsegrid -n pulsegrid-system --create-namespace -f infra/helm/pulsegrid/values-gke.yaml --set clusterName=<your-gke-cluster>
+
+# 3. Amazon EKS (gp3 PVC + eks/ec2 detectors)
+helm upgrade --install pulsegrid ./infra/helm/pulsegrid -n pulsegrid-system --create-namespace -f infra/helm/pulsegrid/values-eks.yaml --set clusterName=<your-eks-cluster>
+
+# 4. Azure AKS (managed-csi PVC + aks/azure detectors)
+helm upgrade --install pulsegrid ./infra/helm/pulsegrid -n pulsegrid-system --create-namespace -f infra/helm/pulsegrid/values-aks.yaml --set clusterName=<your-aks-cluster>
 ```
 
-2. **Point Kubernetes application pods to the in-cluster collector service:**
+#### Accessing the Console & Ingress
+
+- **Port-forward (works on all clusters):**
+  ```bash
+  kubectl -n pulsegrid-system port-forward svc/pulsegrid-control-plane 4101:4101
+  # Open http://localhost:4101
+  ```
+- **kind NodePort:** Access Control Plane on node port `30410` and MCP Server on `30412`.
+- **Cloud Ingress:** Enable `controlPlane.ingress` in `values-gke.yaml` (`gce`), `values-eks.yaml` (`alb`), or `values-aks.yaml` (`webapprouting.kubernetes.azure.com`).
+
+#### Multi-Cluster Agent Mode
+
+To stream telemetry from spoke clusters into a central PulseGrid Control Plane without deploying duplicate UIs/storage:
+
+```bash
+helm upgrade --install pulsegrid ./infra/helm/pulsegrid -n pulsegrid-system --create-namespace \
+  --set clusterName=spoke-eu-west-1 \
+  --set controlPlane.enabled=false \
+  --set mcpServer.enabled=false \
+  --set otelCollector.gateway.endpoint=<central-otel-gateway>:4317
+```
+
+#### Instrumenting Application Pods
+
+Point Kubernetes workloads to the in-cluster collector service:
 
 ```bash
 OTEL_EXPORTER_OTLP_ENDPOINT=http://pulsegrid-otel-collector.pulsegrid-system.svc.cluster.local:4318
 OTEL_SERVICE_NAME=<service>
 ```
 
-3. **Explore the full end-to-end demo:** See [`examples/shoplite`](examples/shoplite) for a ready-to-run Kubernetes / kind microservice example pre-configured to emit OTLP traces, metrics, and logs through the PulseGrid collector agent.
+See [`examples/shoplite`](examples/shoplite) for a complete Kubernetes / kind demo workload pre-configured with these environment variables.
+
+> **GHCR Image Visibility:** Default images pull from `ghcr.io/himanshusaini70/pulsegrid-control-plane:latest` and `ghcr.io/himanshusaini70/pulsegrid-mcp-server:latest`. Ensure the GHCR packages are set to **Public** (or pass `--set imagePullSecrets[0].name=<secret>` if using private packages).
 
 ---
 
@@ -231,7 +276,7 @@ The OTel Collector fans out telemetry simultaneously to PulseGrid (`http://host.
 
 ## AI-Agent MCP Integration
 
-PulseGrid's MCP server (`packages/mcp-server`) exposes observability, trace, log, SLO, alert, and root-cause analysis (RCA) tools over both **Streamable HTTP** (`http://localhost:4102/mcp`) and **stdio**.
+PulseGrid's MCP server (`packages/mcp-server`) exposes **15** observability, Kubernetes (`get_kubernetes_overview`), trace, log, SLO, alert, and root-cause analysis (RCA) tools over both **Streamable HTTP** (`http://localhost:4102/mcp`) and **stdio**.
 
 Run `node cli/pulsegrid.mjs mcp-config` to print ready-to-paste configurations for:
 

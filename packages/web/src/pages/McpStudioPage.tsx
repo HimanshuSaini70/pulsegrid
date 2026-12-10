@@ -1,31 +1,46 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Bot, Play, Sparkles, Terminal } from 'lucide-react';
 import { api } from '../api/client';
 import { Badge } from '../components/Badge';
 import { CodeBlock } from '../components/CodeBlock';
-import type { McpExecuteResult } from '../types';
+import type { McpExecuteResult, McpToolInfo } from '../types';
 
-interface McpToolDef {
-  name: string;
-  description: string;
+interface McpToolDef extends McpToolInfo {
   defaultArgs: Record<string, unknown>;
 }
 
-const MCP_TOOLS: McpToolDef[] = [
-  { name: 'get_platform_overview', description: 'Global KPIs, active chaos state, and services summary', defaultArgs: {} },
-  { name: 'list_services_health', description: 'Microservices RPS, error rates, and latency percentiles', defaultArgs: {} },
-  { name: 'get_service_topology', description: 'Upstream/downstream service dependency edges', defaultArgs: {} },
-  { name: 'query_metrics', description: 'Query RED time-series metrics for a service', defaultArgs: { service: 'checkout-service', limit: 15 } },
-  { name: 'search_traces', description: 'Search distributed traces with filters', defaultArgs: { errorsOnly: false, limit: 10 } },
-  { name: 'get_trace_details', description: 'Retrieve full nested span waterfall for a traceId', defaultArgs: { traceId: '' } },
-  { name: 'search_logs', description: 'Search correlated structured logs', defaultArgs: { severity: 'ERROR', limit: 20 } },
-  { name: 'list_infra_resources', description: 'List live host VM, K8s pods, Docker, Redis & PostgreSQL', defaultArgs: { type: 'all' } },
-  { name: 'list_uptime_monitors', description: 'Get synthetic HTTP monitor statuses & latencies', defaultArgs: {} },
-  { name: 'run_uptime_check', description: 'Execute an immediate live HTTP probe for a monitor id', defaultArgs: { id: 'mon-api' } },
-  { name: 'get_slo_status', description: 'Check SLO error budgets & 5m/1h/6h burn rates', defaultArgs: {} },
-  { name: 'list_active_alerts', description: 'List firing, acked, and resolved alert incidents', defaultArgs: {} },
-  { name: 'analyze_root_cause', description: 'Run causal AI root cause analysis across anomalies', defaultArgs: {} },
-  { name: 'inject_chaos_fault', description: 'Inject or clear chaos faults (latency_spike, error_burst, clear)', defaultArgs: { fault: 'latency_spike' } },
+const DEFAULT_ARGS_MAP: Record<string, Record<string, unknown>> = {
+  get_cluster_overview: {},
+  query_service_metrics: { service: 'shoplite-api', limit: 15 },
+  run_promql_query: { query: 'up' },
+  search_logs: { severity: 'ERROR', limit: 20 },
+  search_traces: { errorsOnly: false, limit: 10 },
+  get_trace_by_id: { traceId: '' },
+  get_service_topology: {},
+  list_infra_resources: { type: 'all' },
+  get_uptime_status: {},
+  get_slo_burn_rates: {},
+  list_active_alerts: {},
+  acknowledge_or_resolve_alert: { action: 'ack' },
+  run_root_cause_analysis: {},
+  inject_chaos_fault: { type: 'latency_spike', durationSec: 120 },
+};
+
+const FALLBACK_TOOLS: McpToolDef[] = [
+  { name: 'get_cluster_overview', description: 'Get cluster KPIs, service health, active alerts, and RCA summary', defaultArgs: {} },
+  { name: 'query_service_metrics', description: 'Fetch RED metrics time-series and per-service p50/p95/p99 latency', defaultArgs: DEFAULT_ARGS_MAP.query_service_metrics },
+  { name: 'run_promql_query', description: 'Execute a PromQL query against Prometheus or PulseGrid fallback', defaultArgs: DEFAULT_ARGS_MAP.run_promql_query },
+  { name: 'search_logs', description: 'Search structured logs by query, severity, service, or traceId', defaultArgs: DEFAULT_ARGS_MAP.search_logs },
+  { name: 'search_traces', description: 'List distributed traces filtered by service, duration, or errors', defaultArgs: DEFAULT_ARGS_MAP.search_traces },
+  { name: 'get_trace_by_id', description: 'Inspect full span waterfall and correlated logs for a traceId', defaultArgs: DEFAULT_ARGS_MAP.get_trace_by_id },
+  { name: 'get_service_topology', description: 'Get live microservice dependency graph nodes and edges', defaultArgs: {} },
+  { name: 'list_infra_resources', description: 'Inspect VMs, Kubernetes pods, Docker, Redis, Postgres, and Cloud nodes', defaultArgs: DEFAULT_ARGS_MAP.list_infra_resources },
+  { name: 'get_uptime_status', description: 'Retrieve synthetic HTTP monitor statuses and run optional probe check', defaultArgs: {} },
+  { name: 'get_slo_burn_rates', description: 'Evaluate all SLOs, error budgets, and 5m/1h/6h burn rates', defaultArgs: {} },
+  { name: 'list_active_alerts', description: 'List firing, acknowledged, and resolved alerts plus alert rules', defaultArgs: {} },
+  { name: 'acknowledge_or_resolve_alert', description: 'Acknowledge or resolve an active alert incident by id', defaultArgs: DEFAULT_ARGS_MAP.acknowledge_or_resolve_alert },
+  { name: 'run_root_cause_analysis', description: 'Run automated multi-signal Root Cause Analysis across metrics/traces/logs/infra', defaultArgs: {} },
+  { name: 'inject_chaos_fault', description: 'Inject or clear a chaos engineering fault scenario', defaultArgs: DEFAULT_ARGS_MAP.inject_chaos_fault },
 ];
 
 type ClientTab = 'antigravity' | 'claude' | 'cursor' | 'windsurf';
@@ -98,16 +113,37 @@ const CLIENT_CONFIGS: Record<ClientTab, { title: string; code: string }> = {
 };
 
 export const McpStudioPage: React.FC = () => {
+  const [tools, setTools] = useState<McpToolDef[]>(FALLBACK_TOOLS);
   const [clientTab, setClientTab] = useState<ClientTab>('antigravity');
-  const [selectedTool, setSelectedTool] = useState<string>(MCP_TOOLS[0].name);
-  const [argsText, setArgsText] = useState<string>(JSON.stringify(MCP_TOOLS[0].defaultArgs, null, 2));
+  const [selectedTool, setSelectedTool] = useState<string>(FALLBACK_TOOLS[0].name);
+  const [argsText, setArgsText] = useState<string>(
+    JSON.stringify(FALLBACK_TOOLS[0].defaultArgs, null, 2)
+  );
   const [running, setRunning] = useState(false);
   const [result, setResult] = useState<McpExecuteResult | null>(null);
   const [execError, setExecError] = useState<string | null>(null);
 
+  useEffect(() => {
+    api
+      .getMcpTools()
+      .then((list) => {
+        if (list.length > 0) {
+          setTools(
+            list.map((t) => ({
+              ...t,
+              defaultArgs: DEFAULT_ARGS_MAP[t.name] ?? {},
+            }))
+          );
+        }
+      })
+      .catch(() => {
+        // retain fallback catalog
+      });
+  }, []);
+
   const handleSelectTool = (toolName: string) => {
     setSelectedTool(toolName);
-    const def = MCP_TOOLS.find((t) => t.name === toolName);
+    const def = tools.find((t) => t.name === toolName);
     setArgsText(JSON.stringify(def?.defaultArgs ?? {}, null, 2));
     setExecError(null);
   };
@@ -133,7 +169,7 @@ export const McpStudioPage: React.FC = () => {
     }
   };
 
-  const activeToolDef = MCP_TOOLS.find((t) => t.name === selectedTool);
+  const activeToolDef = tools.find((t) => t.name === selectedTool);
 
   return (
     <div className="space-y-6">
@@ -144,11 +180,11 @@ export const McpStudioPage: React.FC = () => {
             <span>AI SRE MCP Server Studio</span>
           </h1>
           <p className="mt-1 text-xs text-zinc-400">
-            Connect Antigravity, Claude Desktop, Cursor, or Windsurf — and test all 14 live MCP
-            tools directly in-browser
+            Connect Antigravity, Claude Desktop, Cursor, or Windsurf — and test all {tools.length}{' '}
+            live MCP tools directly in-browser
           </p>
         </div>
-        <Badge status="live" label="14 MCP TOOLS READY" pulse />
+        <Badge status="live" label={`${tools.length} MCP TOOLS READY`} pulse />
       </div>
 
       {/* Client Connection Guide */}
@@ -198,10 +234,10 @@ export const McpStudioPage: React.FC = () => {
         <div className="lg:col-span-5 rounded-xl border border-white/[0.08] bg-[#0f1117] p-4">
           <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-white">
             <Sparkles className="h-4 w-4 text-emerald-400" />
-            <span>Select MCP Tool (14)</span>
+            <span>Select MCP Tool ({tools.length})</span>
           </div>
           <div className="max-h-[460px] space-y-1.5 overflow-y-auto pr-1">
-            {MCP_TOOLS.map((tool) => {
+            {tools.map((tool) => {
               const active = selectedTool === tool.name;
               return (
                 <button

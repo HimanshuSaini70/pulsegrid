@@ -1,6 +1,12 @@
 nameOverride: ""
 fullnameOverride: ""
 
+# Logical cluster name attached to Kubernetes telemetry and backend K8s collector
+clusterName: ""
+
+# Optional imagePullSecrets for private registries (e.g. private GHCR packages)
+imagePullSecrets: []
+
 # Toggleable PulseGrid Observability Modules
 modules:
   metrics: true
@@ -17,18 +23,26 @@ modules:
 # Built-in Stack Integrations
 integrations:
   kubernetes: true
+  containerLogs: true
   redis: false
   postgresql: false
   nginx: false
   ebpfBeyla: false
 
-# OpenTelemetry Collector (DaemonSet for node/host metrics & logs, or Deployment)
+# OpenTelemetry Collector (DaemonSet for node/host metrics & pod logs, or Deployment)
 otelCollector:
   enabled: true
   mode: daemonset # daemonset | deployment
   replicaCount: 1
   memoryLimitMib: 400
+  resourceDetectors:
+    - env
+    - system
+  containerLogs:
+    # Leave empty to collect from all namespaces except kube-system
+    includeNamespaces: []
   gateway:
+    # Optional upstream OTLP gRPC gateway (e.g. central cluster or host gateway)
     endpoint: ""
   image:
     repository: otel/opentelemetry-collector-contrib
@@ -50,21 +64,28 @@ otelCollector:
     create: true
     name: ""
 
-# PulseGrid Control Plane (Backend API + OTLP Ingestion + Web UI)
+# PulseGrid Control Plane (Backend API + OTLP Ingestion + Web UI + K8s Collector)
 controlPlane:
   enabled: true
   replicaCount: 1
   image:
-    repository: ghcr.io/pulsegrid/control-plane
-    tag: "1.0.0"
+    repository: ghcr.io/himanshusaini70/pulsegrid-control-plane
+    tag: "latest"
     pullPolicy: IfNotPresent
   service:
     type: ClusterIP
     apiPort: 4101
     uiPort: 4100
+    nodePort: null
+  ingress:
+    enabled: false
+    className: ""
+    host: ""
+    annotations: {}
+    tls: []
   env:
     NODE_ENV: production
-    PORT: "4101"
+    K8S_COLLECTOR: auto
   resources:
     requests:
       cpu: 100m
@@ -76,18 +97,22 @@ controlPlane:
     enabled: true
     size: 5Gi
     storageClass: ""
+  serviceAccount:
+    create: true
+    name: ""
 
 # PulseGrid AI-Agent MCP Server (Streamable HTTP + SSE)
 mcpServer:
   enabled: true
   replicaCount: 1
   image:
-    repository: ghcr.io/pulsegrid/mcp-server
-    tag: "1.0.0"
+    repository: ghcr.io/himanshusaini70/pulsegrid-mcp-server
+    tag: "latest"
     pullPolicy: IfNotPresent
   service:
     type: ClusterIP
     port: 4102
+    nodePort: null
   env:
     NODE_ENV: production
     MCP_PORT: "4102"

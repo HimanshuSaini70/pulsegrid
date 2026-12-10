@@ -12,6 +12,7 @@ import {
   InfraResource,
   IntegrationConfig,
   IntegrationSnippet,
+  K8sSummary,
   LogEntry,
   MetricSeriesPoint,
   ModuleConfig,
@@ -31,7 +32,10 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 // Works from both packages/backend/src/store.ts and packages/backend/dist/store.js
 export const REPO_ROOT = path.resolve(__dirname, '../../..');
-export const CONFIG_FILE_PATH = path.resolve(REPO_ROOT, 'data/config.json');
+export const DATA_DIR = process.env.DATA_DIR
+  ? path.resolve(process.env.DATA_DIR)
+  : path.resolve(REPO_ROOT, 'data');
+export const CONFIG_FILE_PATH = path.resolve(DATA_DIR, 'config.json');
 
 const DEFAULT_MODULES: ModuleConfig[] = [
   {
@@ -110,13 +114,13 @@ const DEFAULT_MODULES: ModuleConfig[] = [
     id: 'mcp',
     name: 'AI MCP Server & Studio',
     category: 'AI Operations',
-    description: 'Model Context Protocol server exposing 14 live observability & RCA tools for AI agents.',
+    description: 'Model Context Protocol server exposing 15 live observability & RCA tools for AI agents.',
     enabled: true,
     port: 4102,
     dockerProfile: 'mcp',
     helmKey: 'mcp.enabled',
     status: 'active',
-    features: ['14 Observability Tools', 'Automated RCA', 'Direct Web Studio', 'Claude/Cursor Ready'],
+    features: ['15 Observability Tools', 'Automated RCA', 'Direct Web Studio', 'Claude/Cursor Ready'],
   },
   {
     id: 'ebpf',
@@ -437,6 +441,30 @@ const DEFAULT_ALERT_RULES: AlertRule[] = [
     description: 'Triggers when an active synthetic HTTP monitor fails consecutive checks.',
     windowSec: 30,
   },
+  {
+    id: 'rule-k8s-pod-crashloop',
+    name: 'Kubernetes Pod CrashLoop / Critical',
+    service: 'k8s',
+    metric: 'k8sPodCrashLoop',
+    condition: '>=',
+    threshold: 1,
+    severity: 'critical',
+    enabled: true,
+    description: 'Triggers when any Kubernetes pod is critical (CrashLoopBackOff/ImagePullBackOff/Failed) or restarts increase within 5m.',
+    windowSec: 300,
+  },
+  {
+    id: 'rule-k8s-node-not-ready',
+    name: 'Kubernetes Node NotReady',
+    service: 'k8s',
+    metric: 'k8sNodeNotReady',
+    condition: '>=',
+    threshold: 1,
+    severity: 'critical',
+    enabled: true,
+    description: 'Triggers when any Kubernetes cluster node reports NotReady status.',
+    windowSec: 60,
+  },
 ];
 
 const DEFAULT_UPTIME_SEED = [
@@ -450,7 +478,7 @@ const DEFAULT_UPTIME_SEED = [
   {
     id: 'mon-mcp-http',
     name: 'PulseGrid MCP HTTP Endpoint',
-    url: 'http://localhost:4102/health',
+    url: process.env.MCP_HEALTH_URL || 'http://localhost:4102/health',
     method: 'GET',
     intervalSec: 15,
   },
@@ -493,6 +521,29 @@ class TelemetryStore {
   public traces: TraceRecord[] = [];
   public logs: LogEntry[] = [];
   public infraResources = new Map<string, InfraResource>();
+  public k8sSummary: K8sSummary = {
+    connected: false,
+    mode: 'disabled',
+    cluster: {
+      name: process.env.CLUSTER_NAME?.trim() || 'k8s-cluster',
+      provider: 'unknown',
+      version: '',
+      nodeCount: 0,
+      namespaceCount: 0,
+      podCount: 0,
+      runningPods: 0,
+      deploymentCount: 0,
+    },
+    namespaces: [],
+    lastSyncAt: null,
+  };
+  public k8sRestartEvents: Array<{
+    podId: string;
+    podName: string;
+    namespace: string;
+    delta: number;
+    ts: number;
+  }> = [];
   public topology: { nodes: TopologyNode[]; edges: TopologyEdge[] } = {
     nodes: [],
     edges: [],
@@ -569,6 +620,12 @@ class TelemetryStore {
         }
         if (Array.isArray(parsed.uptimeMonitors) && parsed.uptimeMonitors.length > 0) {
           this.uptimeMonitors = parsed.uptimeMonitors.map((m) => this.createEmptyMonitor(m));
+          if (process.env.MCP_HEALTH_URL) {
+            const mcpMon = this.uptimeMonitors.find((m) => m.id === 'mon-mcp-http');
+            if (mcpMon) {
+              mcpMon.url = process.env.MCP_HEALTH_URL;
+            }
+          }
         } else {
           this.uptimeMonitors = DEFAULT_UPTIME_SEED.map((m) => this.createEmptyMonitor(m));
         }
@@ -719,6 +776,37 @@ class TelemetryStore {
     if (this.logs.length > 1000) {
       this.logs.length = 1000;
     }
+  }
+
+  public pruneOldRestartEvents(now = Date.now()): void {
+    const cutoff = now - 5 * 60 * 1000;
+    this.k8sRestartEvents = this.k8sRestartEvents.filter((ev) => ev.ts >= cutoff);
+  }
+
+  public recordPodRestartEvent(
+    podId: string,
+    podName: string,
+    namespace: string,
+    delta: number,
+    now = Date.now()
+  ): void {
+    this.k8sRestartEvents.push({ podId, podName, namespace, delta, ts: now });
+    this.pruneOldRestartEvents(now);
+  }
+
+  public getRecentPodRestartDelta(podId: string, now = Date.now()): number {
+    this.pruneOldRestartEvents(now);
+    let total = 0;
+    for (const ev of this.k8sRestartEvents) {
+      if (ev.podId === podId) {
+        total += ev.delta;
+      }
+    }
+    return total;
+  }
+
+  public hasRecentPodRestart(podId: string, now = Date.now()): boolean {
+    return this.getRecentPodRestartDelta(podId, now) > 0;
   }
 
   public getIntegrationSnippet(id: string): IntegrationSnippet | null {

@@ -19,30 +19,31 @@ import {
   X,
 } from 'lucide-react';
 import { usePulseGrid } from '../context/PulseGridContext';
-import type { ChaosFaultType } from '../types';
+import type { ChaosType, ModuleId } from '../types';
+import { fmtTime } from '../utils/format';
 
 interface NavItem {
   to: string;
   label: string;
   icon: React.ComponentType<{ className?: string }>;
-  moduleId?: string;
+  moduleId?: ModuleId;
   end?: boolean;
 }
 
 const NAV_ITEMS: NavItem[] = [
   { to: '/console', label: 'Overview', icon: LayoutDashboard, end: true },
-  { to: '/console/infra', label: 'Infrastructure', icon: Server, moduleId: 'infra' },
-  { to: '/console/traces', label: 'APM & Traces', icon: GitBranch, moduleId: 'apm' },
+  { to: '/console/infra', label: 'Infrastructure', icon: Server, moduleId: 'metrics' },
+  { to: '/console/traces', label: 'APM & Traces', icon: GitBranch, moduleId: 'tracing' },
   { to: '/console/logs', label: 'Logs Explorer', icon: FileText, moduleId: 'logs' },
   { to: '/console/uptime', label: 'Synthetic Uptime', icon: Globe, moduleId: 'uptime' },
   { to: '/console/slo', label: 'SLOs & Budgets', icon: Target, moduleId: 'slo' },
   { to: '/console/alerts', label: 'Alerts & RCA', icon: AlertTriangle, moduleId: 'alerts' },
-  { to: '/console/integrations', label: 'Integrations', icon: Plug, moduleId: 'databases' },
+  { to: '/console/integrations', label: 'Integrations', icon: Plug },
   { to: '/console/modules', label: 'Plug & Play Modules', icon: Sliders },
   { to: '/console/mcp', label: 'AI MCP Studio', icon: Bot, moduleId: 'mcp' },
 ];
 
-const CHAOS_OPTIONS: Array<{ value: ChaosFaultType; label: string }> = [
+const CHAOS_OPTIONS: Array<{ value: ChaosType | 'clear'; label: string }> = [
   { value: 'clear', label: 'None (Healthy Baseline)' },
   { value: 'latency_spike', label: 'latency_spike (Checkout P95 +450ms)' },
   { value: 'error_burst', label: 'error_burst (Payments 5xx Surge)' },
@@ -65,12 +66,11 @@ export const ConsoleLayout: React.FC = () => {
   const [chaosBusy, setChaosBusy] = useState(false);
   const [demoBusy, setDemoBusy] = useState(false);
 
-  const activeChaos =
-    overview?.activeChaos && overview.activeChaos !== 'none' ? overview.activeChaos : 'clear';
-  const demoEnabled = overview?.demoWorkloadEnabled ?? true;
+  const activeChaosType = overview?.activeChaos?.type ?? 'clear';
+  const demoEnabled = overview?.demoWorkloadEnabled ?? false;
 
   const handleChaosChange = async (e: React.ChangeEvent<HTMLSelectElement>) => {
-    const val = e.target.value as ChaosFaultType;
+    const val = e.target.value as ChaosType | 'clear';
     setChaosBusy(true);
     try {
       await injectChaos(val);
@@ -166,10 +166,10 @@ export const ConsoleLayout: React.FC = () => {
             <span>Active Alerts</span>
             <span
               className={`font-mono font-semibold tabular-nums ${
-                (overview?.kpis.activeAlerts ?? 0) > 0 ? 'text-rose-400' : 'text-emerald-400'
+                (overview?.kpis?.activeAlerts ?? 0) > 0 ? 'text-rose-400' : 'text-emerald-400'
               }`}
             >
-              {overview?.kpis.activeAlerts ?? 0}
+              {overview?.kpis?.activeAlerts ?? 0}
             </span>
           </div>
         </div>
@@ -243,7 +243,7 @@ export const ConsoleLayout: React.FC = () => {
               </span>
               {lastTimestamp && (
                 <span className="hidden font-mono text-[10px] text-zinc-500 sm:inline">
-                  {new Date(lastTimestamp).toLocaleTimeString()}
+                  {fmtTime(lastTimestamp)}
                 </span>
               )}
             </div>
@@ -274,14 +274,14 @@ export const ConsoleLayout: React.FC = () => {
             <div className="flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#0f1117] px-2.5 py-1">
               <Flame
                 className={`h-3.5 w-3.5 ${
-                  activeChaos !== 'clear' ? 'text-rose-400 animate-pulse' : 'text-amber-400'
+                  activeChaosType !== 'clear' ? 'text-rose-400 animate-pulse' : 'text-amber-400'
                 }`}
               />
               <span className="hidden text-[11px] font-medium text-zinc-400 sm:inline">
                 Chaos:
               </span>
               <select
-                value={activeChaos}
+                value={activeChaosType}
                 disabled={chaosBusy}
                 onChange={handleChaosChange}
                 aria-label="Chaos Fault Injector"
@@ -298,12 +298,12 @@ export const ConsoleLayout: React.FC = () => {
         </header>
 
         {/* Active Chaos Banner */}
-        {activeChaos !== 'clear' && (
+        {activeChaosType !== 'clear' && (
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-rose-500/30 bg-rose-500/10 px-4 py-2 text-xs text-rose-200 sm:px-6">
             <div className="flex items-center gap-2 font-mono">
               <Flame className="h-3.5 w-3.5 text-rose-400" />
               <span>
-                ACTIVE CHAOS FAULT: <strong className="text-white">{activeChaos}</strong> —
+                ACTIVE CHAOS FAULT: <strong className="text-white">{activeChaosType}</strong> —
                 telemetry, SLO burn rates &amp; Causal RCA are reacting live.
               </span>
             </div>

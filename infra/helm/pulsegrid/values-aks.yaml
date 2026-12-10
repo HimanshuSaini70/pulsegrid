@@ -1,0 +1,62 @@
+# PulseGrid Production Profile for Azure Kubernetes Service (AKS)
+# Override clusterName with your AKS cluster name: --set clusterName=my-aks-cluster
+
+clusterName: aks-prod-cluster
+
+integrations:
+  kubernetes: true
+  containerLogs: true
+
+otelCollector:
+  mode: daemonset
+  memoryLimitMib: 400
+  resourceDetectors:
+    - env
+    - aks
+    - azure
+  containerLogs:
+    includeNamespaces: [] # Collect all namespaces except kube-system
+  gateway:
+    endpoint: ""
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
+controlPlane:
+  enabled: true
+  service:
+    type: ClusterIP
+  persistence:
+    enabled: true
+    size: 10Gi
+    storageClass: managed-csi
+  # Uncomment to expose via AKS Application Routing add-on Ingress
+  # ingress:
+  #   enabled: true
+  #   className: webapprouting.kubernetes.azure.com
+  #   host: pulsegrid.example.com
+  #   annotations:
+  #     nginx.ingress.kubernetes.io/proxy-body-size: "16m"
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      cpu: 1000m
+      memory: 1Gi
+
+mcpServer:
+  enabled: true
+  service:
+    type: ClusterIP
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi

@@ -1,13 +1,25 @@
 import React, { useMemo, useState } from 'react';
 import { Activity, Database, Globe, Layers, Server, Zap } from 'lucide-react';
-import type { ServiceNodeSummary, TopologyEdge } from '../types';
+import type { ServiceStats, TopologyEdge, TopologyNode } from '../types';
+import { fmt } from '../utils/format';
 import { Badge } from './Badge';
 
 interface ServiceMapProps {
-  services?: ServiceNodeSummary[];
+  nodes?: TopologyNode[];
+  services?: ServiceStats[];
   edges?: TopologyEdge[];
   onSelectService?: (serviceName: string) => void;
   selectedService?: string | null;
+}
+
+interface UnifiedNode {
+  id: string;
+  label: string;
+  type: 'gateway' | 'service' | 'cache' | 'database';
+  rps: number;
+  errorRate: number;
+  p95Ms: number;
+  status: 'healthy' | 'degraded' | 'critical';
 }
 
 interface NodeCoord {
@@ -16,42 +28,34 @@ interface NodeCoord {
   role: string;
 }
 
-const NODE_LAYOUT: Record<string, NodeCoord> = {
-  'api-gateway': { x: 110, y: 180, role: 'Edge Proxy' },
-  'auth-service': { x: 325, y: 85, role: 'Identity / JWT' },
-  'checkout-service': { x: 325, y: 270, role: 'Order Orchestrator' },
-  'payments-service': { x: 560, y: 120, role: 'Payment Processor' },
-  'inventory-service': { x: 560, y: 270, role: 'Stock Service' },
-  'redis-cache': { x: 790, y: 95, role: 'In-Memory Cache' },
-  'postgres-primary': { x: 790, y: 260, role: 'Primary RDBMS' },
-};
+function inferNodeType(name: string): UnifiedNode['type'] {
+  const n = name.toLowerCase();
+  if (n.includes('gateway') || n.includes('ingress') || n.includes('proxy')) return 'gateway';
+  if (n.includes('redis') || n.includes('cache') || n.includes('memcache')) return 'cache';
+  if (n.includes('postgres') || n.includes('mysql') || n.includes('mongo') || n.includes('db')) {
+    return 'database';
+  }
+  return 'service';
+}
 
-const DEFAULT_EDGES: TopologyEdge[] = [
-  { source: 'api-gateway', target: 'auth-service', rps: 420, errorRate: 0.1, latencyMs: 14, protocol: 'gRPC' },
-  { source: 'api-gateway', target: 'checkout-service', rps: 310, errorRate: 0.3, latencyMs: 42, protocol: 'HTTP' },
-  { source: 'auth-service', target: 'redis-cache', rps: 610, errorRate: 0.0, latencyMs: 2.1, protocol: 'RESP' },
-  { source: 'checkout-service', target: 'payments-service', rps: 195, errorRate: 0.4, latencyMs: 58, protocol: 'gRPC' },
-  { source: 'checkout-service', target: 'inventory-service', rps: 280, errorRate: 0.2, latencyMs: 26, protocol: 'gRPC' },
-  { source: 'payments-service', target: 'postgres-primary', rps: 195, errorRate: 0.1, latencyMs: 11, protocol: 'TCP' },
-  { source: 'inventory-service', target: 'postgres-primary', rps: 240, errorRate: 0.1, latencyMs: 9, protocol: 'TCP' },
-  { source: 'inventory-service', target: 'redis-cache', rps: 390, errorRate: 0.0, latencyMs: 1.8, protocol: 'RESP' },
-];
+function roleLabel(node: UnifiedNode): string {
+  switch (node.type) {
+    case 'gateway':
+      return 'Edge Gateway';
+    case 'cache':
+      return 'In-Memory Cache';
+    case 'database':
+      return 'Primary Database';
+    default:
+      return 'Microservice';
+  }
+}
 
-const DEFAULT_SERVICES: ServiceNodeSummary[] = [
-  { name: 'api-gateway', status: 'healthy', rps: 730, errorRate: 0.2, p95Ms: 48 },
-  { name: 'auth-service', status: 'healthy', rps: 420, errorRate: 0.1, p95Ms: 19 },
-  { name: 'checkout-service', status: 'healthy', rps: 310, errorRate: 0.3, p95Ms: 74 },
-  { name: 'payments-service', status: 'healthy', rps: 195, errorRate: 0.4, p95Ms: 66 },
-  { name: 'inventory-service', status: 'healthy', rps: 280, errorRate: 0.2, p95Ms: 31 },
-  { name: 'redis-cache', status: 'healthy', rps: 1000, errorRate: 0.0, p95Ms: 2.4 },
-  { name: 'postgres-primary', status: 'healthy', rps: 435, errorRate: 0.1, p95Ms: 14 },
-];
-
-function getNodeIcon(name: string) {
-  if (name.includes('gateway')) return Globe;
-  if (name.includes('redis')) return Zap;
-  if (name.includes('postgres')) return Database;
-  if (name.includes('auth') || name.includes('payment')) return Layers;
+function getNodeIcon(node: UnifiedNode) {
+  if (node.type === 'gateway') return Globe;
+  if (node.type === 'cache') return Zap;
+  if (node.type === 'database') return Database;
+  if (node.id.includes('auth') || node.id.includes('payment')) return Layers;
   return Server;
 }
 
@@ -61,7 +65,86 @@ function statusStroke(status: string, errorRate: number): string {
   return '#10b981';
 }
 
+function computeLayout(
+  nodeList: UnifiedNode[],
+  edgeList: TopologyEdge[]
+): { coords: Record<string, NodeCoord>; height: number } {
+  if (nodeList.length === 0) {
+    return { coords: {}, height: 320 };
+  }
+
+  // Assign topological column layers: gateways -> 0, services -> 1..2, caches/dbs -> last
+  const inDegree = new Map<string, number>();
+  const adj = new Map<string, string[]>();
+  for (const n of nodeList) {
+    inDegree.set(n.id, 0);
+    adj.set(n.id, []);
+  }
+  for (const e of edgeList) {
+    if (adj.has(e.source) && inDegree.has(e.target) && e.source !== e.target) {
+      adj.get(e.source)!.push(e.target);
+      inDegree.set(e.target, (inDegree.get(e.target) ?? 0) + 1);
+    }
+  }
+
+  const colMap = new Map<string, number>();
+  for (const n of nodeList) {
+    if (n.type === 'gateway') {
+      colMap.set(n.id, 0);
+    } else if (n.type === 'cache' || n.type === 'database') {
+      colMap.set(n.id, 3);
+    } else if ((inDegree.get(n.id) ?? 0) === 0) {
+      colMap.set(n.id, 0);
+    } else {
+      colMap.set(n.id, 1);
+    }
+  }
+
+  // Push downstream services one column right if their upstream is already in col >= 1
+  for (let pass = 0; pass < 3; pass++) {
+    for (const e of edgeList) {
+      const targetNode = nodeList.find((n) => n.id === e.target);
+      if (!targetNode || targetNode.type === 'cache' || targetNode.type === 'database') continue;
+      const srcCol = colMap.get(e.source) ?? 0;
+      const dstCol = colMap.get(e.target) ?? 1;
+      if (dstCol <= srcCol) {
+        colMap.set(e.target, Math.min(2, srcCol + 1));
+      }
+    }
+  }
+
+  // Normalize non-empty columns to compact indices 0..K-1
+  const usedCols = Array.from(new Set(colMap.values())).sort((a, b) => a - b);
+  const colToIdx = new Map(usedCols.map((c, idx) => [c, idx]));
+
+  const columns: UnifiedNode[][] = usedCols.map(() => []);
+  for (const n of nodeList) {
+    const idx = colToIdx.get(colMap.get(n.id) ?? 0) ?? 0;
+    columns[idx].push(n);
+  }
+
+  const maxPerCol = Math.max(1, ...columns.map((c) => c.length));
+  const height = Math.max(320, maxPerCol * 105 + 50);
+  const colCount = columns.length;
+  const xStart = colCount === 1 ? 460 : 120;
+  const xEnd = colCount === 1 ? 460 : 790;
+  const xStep = colCount > 1 ? (xEnd - xStart) / (colCount - 1) : 0;
+
+  const coords: Record<string, NodeCoord> = {};
+  columns.forEach((colNodes, cIdx) => {
+    const x = xStart + cIdx * xStep;
+    const count = colNodes.length;
+    colNodes.forEach((node, rIdx) => {
+      const y = ((rIdx + 1) / (count + 1)) * height;
+      coords[node.id] = { x, y, role: roleLabel(node) };
+    });
+  });
+
+  return { coords, height };
+}
+
 export const ServiceMap: React.FC<ServiceMapProps> = ({
+  nodes,
   services,
   edges,
   onSelectService,
@@ -72,34 +155,68 @@ export const ServiceMap: React.FC<ServiceMapProps> = ({
 
   const activeSelection = selectedService !== undefined ? selectedService : internalSelected;
 
-  const serviceMap = useMemo(() => {
-    const list = services && services.length > 0 ? services : DEFAULT_SERVICES;
-    const map = new Map<string, ServiceNodeSummary>();
-    for (const s of list) {
-      map.set(s.name, s);
-    }
-    for (const def of DEFAULT_SERVICES) {
-      if (!map.has(def.name)) {
-        map.set(def.name, def);
+  const resolvedNodes = useMemo<UnifiedNode[]>(() => {
+    const map = new Map<string, UnifiedNode>();
+    if (nodes && nodes.length > 0) {
+      for (const n of nodes) {
+        map.set(n.id, {
+          id: n.id,
+          label: n.label || n.id,
+          type: n.type || inferNodeType(n.id),
+          rps: Number(n.rps ?? 0),
+          errorRate: Number(n.errorRate ?? 0),
+          p95Ms: Number(n.p95Ms ?? 0),
+          status: n.status || 'healthy',
+        });
+      }
+    } else if (services && services.length > 0) {
+      for (const s of services) {
+        map.set(s.name, {
+          id: s.name,
+          label: s.name,
+          type: inferNodeType(s.name),
+          rps: Number(s.rps ?? 0),
+          errorRate: Number(s.errorRate ?? 0),
+          p95Ms: Number(s.p95Ms ?? 0),
+          status: s.status || 'healthy',
+        });
       }
     }
+
+    // Ensure any edge endpoints are represented
+    for (const e of edges ?? []) {
+      for (const id of [e.source, e.target]) {
+        if (!map.has(id)) {
+          map.set(id, {
+            id,
+            label: id,
+            type: inferNodeType(id),
+            rps: 0,
+            errorRate: 0,
+            p95Ms: 0,
+            status: 'healthy',
+          });
+        }
+      }
+    }
+
+    return Array.from(map.values());
+  }, [nodes, services, edges]);
+
+  const nodeMap = useMemo(() => {
+    const map = new Map<string, UnifiedNode>();
+    for (const n of resolvedNodes) map.set(n.id, n);
     return map;
-  }, [services]);
+  }, [resolvedNodes]);
 
-  const resolvedEdges = useMemo(() => {
-    if (edges && edges.length > 0) return edges;
-    return DEFAULT_EDGES.map((edge) => {
-      const targetSvc = serviceMap.get(edge.target);
-      const srcSvc = serviceMap.get(edge.source);
-      const err = Math.max(edge.errorRate, targetSvc?.errorRate ?? 0);
-      const lat = targetSvc ? Math.max(edge.latencyMs, Math.round(targetSvc.p95Ms * 0.7)) : edge.latencyMs;
-      const rps = srcSvc && targetSvc ? Math.round(Math.min(srcSvc.rps, targetSvc.rps) * 0.85) : edge.rps;
-      return { ...edge, errorRate: Number(err.toFixed(2)), latencyMs: lat, rps };
-    });
-  }, [edges, serviceMap]);
+  const resolvedEdges = useMemo(() => edges ?? [], [edges]);
 
-  const nodeNames = Object.keys(NODE_LAYOUT);
-  const inspectedService = activeSelection ? serviceMap.get(activeSelection) : null;
+  const { coords, height } = useMemo(
+    () => computeLayout(resolvedNodes, resolvedEdges),
+    [resolvedNodes, resolvedEdges]
+  );
+
+  const inspectedService = activeSelection ? nodeMap.get(activeSelection) : null;
 
   const handleNodeClick = (name: string) => {
     const next = activeSelection === name ? null : name;
@@ -107,11 +224,20 @@ export const ServiceMap: React.FC<ServiceMapProps> = ({
     onSelectService?.(name);
   };
 
+  if (resolvedNodes.length === 0) {
+    return (
+      <div className="rounded-lg border border-white/[0.08] bg-[#09090b] p-8 text-center text-xs text-zinc-500">
+        No active service topology detected yet. Enable Demo Workload or send OTLP traces to{' '}
+        <code className="text-cyan-300">POST /v1/traces</code>.
+      </div>
+    );
+  }
+
   return (
     <div className="flex flex-col gap-3">
       <div className="relative w-full overflow-x-auto rounded-lg border border-white/[0.08] bg-[#09090b] p-2">
         <svg
-          viewBox="0 0 920 355"
+          viewBox={`0 0 920 ${height}`}
           className="h-[310px] w-full min-w-[740px] select-none"
           role="img"
           aria-label="Service Dependency Topology Map"
@@ -157,25 +283,22 @@ export const ServiceMap: React.FC<ServiceMapProps> = ({
             </marker>
           </defs>
 
-          <rect width="920" height="355" fill="url(#pg-topo-grid)" rx="8" />
+          <rect width="920" height={height} fill="url(#pg-topo-grid)" rx="8" />
 
           {/* Edges */}
           {resolvedEdges.map((edge) => {
-            const src = NODE_LAYOUT[edge.source];
-            const dst = NODE_LAYOUT[edge.target];
+            const src = coords[edge.source];
+            const dst = coords[edge.target];
             if (!src || !dst) return null;
 
-            const targetSvc = serviceMap.get(edge.target);
-            const srcSvc = serviceMap.get(edge.source);
+            const targetSvc = nodeMap.get(edge.target);
+            const srcSvc = nodeMap.get(edge.source);
+            const edgeErr = Number(edge.errorRate ?? 0);
             const isCrit =
-              targetSvc?.status === 'critical' ||
-              srcSvc?.status === 'critical' ||
-              edge.errorRate >= 5;
+              targetSvc?.status === 'critical' || srcSvc?.status === 'critical' || edgeErr >= 5;
             const isWarn =
               !isCrit &&
-              (targetSvc?.status === 'degraded' ||
-                srcSvc?.status === 'degraded' ||
-                edge.errorRate >= 1.5);
+              (targetSvc?.status === 'degraded' || srcSvc?.status === 'degraded' || edgeErr >= 1.5);
 
             const stroke = isCrit ? '#f43f5e' : isWarn ? '#f59e0b' : '#10b981';
             const markerId = isCrit
@@ -184,12 +307,19 @@ export const ServiceMap: React.FC<ServiceMapProps> = ({
               ? 'url(#arrow-degraded)'
               : 'url(#arrow-healthy)';
 
-            const x1 = src.x + 76;
+            const x1 = src.x + 86;
             const y1 = src.y;
-            const x2 = dst.x - 82;
+            const x2 = dst.x - 92;
             const y2 = dst.y;
             const midX = (x1 + x2) / 2;
-            const pathD = `M ${x1} ${y1} C ${midX} ${y1}, ${midX} ${y2}, ${x2} ${y2}`;
+            const spanDist = Math.abs(dst.x - src.x);
+            const isLongSkip = spanDist > 360 && Math.abs(y1 - y2) < 90;
+            const curveOffset = isLongSkip ? (y2 <= height / 2 ? -68 : 68) : 0;
+            const ctrlY1 = y1 + curveOffset;
+            const ctrlY2 = y2 + curveOffset;
+            const pathD = `M ${x1} ${y1} C ${midX} ${ctrlY1}, ${midX} ${ctrlY2}, ${x2} ${y2}`;
+            const labelX = midX;
+            const labelY = 0.125 * y1 + 0.375 * ctrlY1 + 0.375 * ctrlY2 + 0.125 * y2;
 
             const highlighted =
               !hoveredNode || hoveredNode === edge.source || hoveredNode === edge.target;
@@ -212,11 +342,11 @@ export const ServiceMap: React.FC<ServiceMapProps> = ({
                   className="animate-flow-dash"
                   markerEnd={markerId}
                 />
-                <g transform={`translate(${midX}, ${(y1 + y2) / 2})`}>
+                <g transform={`translate(${labelX}, ${labelY})`}>
                   <rect
-                    x="-36"
+                    x="-42"
                     y="-10"
-                    width="72"
+                    width="84"
                     height="20"
                     rx="4"
                     fill="#0f1117"
@@ -230,7 +360,7 @@ export const ServiceMap: React.FC<ServiceMapProps> = ({
                     fontSize="9.5"
                     fontFamily="JetBrains Mono, monospace"
                   >
-                    {edge.rps}r/s · {edge.latencyMs}ms
+                    {fmt(edge.rps, 1)}r/s · {fmt(edge.avgLatencyMs, 1)}ms
                   </text>
                 </g>
               </g>
@@ -238,30 +368,24 @@ export const ServiceMap: React.FC<ServiceMapProps> = ({
           })}
 
           {/* Nodes */}
-          {nodeNames.map((name) => {
-            const coord = NODE_LAYOUT[name];
-            const svc = serviceMap.get(name) ?? {
-              name,
-              status: 'healthy' as const,
-              rps: 0,
-              errorRate: 0,
-              p95Ms: 0,
-            };
+          {resolvedNodes.map((svc) => {
+            const coord = coords[svc.id];
+            if (!coord) return null;
             const stroke = statusStroke(svc.status, svc.errorRate);
-            const isSelected = activeSelection === name;
-            const Icon = getNodeIcon(name);
+            const isSelected = activeSelection === svc.id;
+            const Icon = getNodeIcon(svc);
 
             return (
               <g
-                key={name}
-                transform={`translate(${coord.x - 76}, ${coord.y - 34})`}
+                key={svc.id}
+                transform={`translate(${coord.x - 86}, ${coord.y - 34})`}
                 className="cursor-pointer"
-                onMouseEnter={() => setHoveredNode(name)}
+                onMouseEnter={() => setHoveredNode(svc.id)}
                 onMouseLeave={() => setHoveredNode(null)}
-                onClick={() => handleNodeClick(name)}
+                onClick={() => handleNodeClick(svc.id)}
               >
                 <rect
-                  width="152"
+                  width="172"
                   height="68"
                   rx="8"
                   fill={isSelected ? '#161b26' : '#0f1117'}
@@ -279,11 +403,11 @@ export const ServiceMap: React.FC<ServiceMapProps> = ({
                   x="42"
                   y="20"
                   fill="#f4f4f5"
-                  fontSize="11.5"
+                  fontSize="11"
                   fontWeight="600"
                   fontFamily="Inter, sans-serif"
                 >
-                  {name}
+                  {svc.label.length > 18 ? `${svc.label.slice(0, 17)}…` : svc.label}
                 </text>
                 <text
                   x="12"
@@ -298,20 +422,20 @@ export const ServiceMap: React.FC<ServiceMapProps> = ({
                   x="12"
                   y="54"
                   fill="#e4e4e7"
-                  fontSize="10"
+                  fontSize="9.5"
                   fontFamily="JetBrains Mono, monospace"
                 >
-                  {svc.rps} rps · p95 {svc.p95Ms}ms
+                  {fmt(svc.rps, 2)} rps · p95 {fmt(svc.p95Ms, 0)}ms
                 </text>
                 <text
-                  x="140"
+                  x="160"
                   y="54"
                   textAnchor="end"
                   fill={svc.errorRate >= 1.5 ? '#fda4af' : '#34d399'}
-                  fontSize="10"
+                  fontSize="9.5"
                   fontFamily="JetBrains Mono, monospace"
                 >
-                  {svc.errorRate.toFixed(1)}%
+                  {fmt(svc.errorRate, 1)}%
                 </text>
               </g>
             );
@@ -324,12 +448,15 @@ export const ServiceMap: React.FC<ServiceMapProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-cyan-500/25 bg-[#0f1117] px-4 py-2.5 text-xs">
           <div className="flex items-center gap-3">
             <Activity className="h-4 w-4 text-cyan-400" />
-            <span className="font-mono font-semibold text-zinc-100">{inspectedService.name}</span>
-            <Badge status={inspectedService.status} pulse={inspectedService.status !== 'healthy'} />
+            <span className="font-mono font-semibold text-zinc-100">{inspectedService.label}</span>
+            <Badge
+              status={inspectedService.status}
+              pulse={inspectedService.status !== 'healthy'}
+            />
           </div>
           <div className="flex flex-wrap items-center gap-5 font-mono text-zinc-300 tabular-nums">
             <span>
-              Throughput: <strong className="text-white">{inspectedService.rps} req/s</strong>
+              Throughput: <strong className="text-white">{fmt(inspectedService.rps, 2)} req/s</strong>
             </span>
             <span>
               Error Rate:{' '}
@@ -338,11 +465,12 @@ export const ServiceMap: React.FC<ServiceMapProps> = ({
                   inspectedService.errorRate >= 1.5 ? 'text-rose-400' : 'text-emerald-400'
                 }
               >
-                {inspectedService.errorRate.toFixed(2)}%
+                {fmt(inspectedService.errorRate, 2)}%
               </strong>
             </span>
             <span>
-              P95 Latency: <strong className="text-cyan-300">{inspectedService.p95Ms} ms</strong>
+              P95 Latency:{' '}
+              <strong className="text-cyan-300">{fmt(inspectedService.p95Ms, 1)} ms</strong>
             </span>
           </div>
         </div>

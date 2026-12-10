@@ -1,6 +1,32 @@
 {{- if .Values.otelCollector.enabled }}
-{{- $primaryExporter := ternary "otlp/gateway" "otlphttp/pulsegrid" (ne .Values.otelCollector.gateway.endpoint "") }}
 {{- $includeHostMetrics := and .Values.modules.metrics (not (and (eq .Values.otelCollector.mode "deployment") (ne .Values.otelCollector.gateway.endpoint ""))) }}
+{{- $includeContainerLogs := and .Values.modules.logs .Values.integrations.containerLogs (eq .Values.otelCollector.mode "daemonset") }}
+{{- $otlpExporters := list -}}
+{{- if .Values.controlPlane.enabled -}}
+  {{- $otlpExporters = append $otlpExporters "otlphttp/pulsegrid" -}}
+{{- end -}}
+{{- if .Values.otelCollector.gateway.endpoint -}}
+  {{- $otlpExporters = append $otlpExporters "otlp/gateway" -}}
+{{- end -}}
+{{- if eq (len $otlpExporters) 0 -}}
+  {{- $otlpExporters = append $otlpExporters "debug" -}}
+{{- end -}}
+{{- $metricsExporters := list -}}
+{{- range $otlpExporters -}}
+  {{- $metricsExporters = append $metricsExporters . -}}
+{{- end -}}
+{{- if .Values.modules.metrics -}}
+  {{- $metricsExporters = append $metricsExporters "prometheus" -}}
+{{- end -}}
+{{- $processors := list "memory_limiter" -}}
+{{- if .Values.integrations.kubernetes -}}
+  {{- $processors = append $processors "k8sattributes" -}}
+{{- end -}}
+{{- if .Values.clusterName -}}
+  {{- $processors = append $processors "resource" -}}
+{{- end -}}
+{{- $processors = append $processors "resourcedetection" -}}
+{{- $processors = append $processors "batch" -}}
 {{- if .Values.otelCollector.serviceAccount.create }}
 apiVersion: v1
 kind: ServiceAccount
@@ -9,34 +35,6 @@ metadata:
   labels:
     {{- include "pulsegrid.labels" . | nindent 4 }}
     app.kubernetes.io/component: otel-collector
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRole
-metadata:
-  name: {{ include "pulsegrid.fullname" . }}-otel-collector
-  labels:
-    {{- include "pulsegrid.labels" . | nindent 4 }}
-    app.kubernetes.io/component: otel-collector
-rules:
-  - apiGroups: [""]
-    resources:
-      - pods
-      - namespaces
-      - nodes
-      - nodes/stats
-      - nodes/proxy
-    verbs: ["get", "list", "watch"]
-  - apiGroups: ["apps"]
-    resources:
-      - replicasets
-      - deployments
-      - statefulsets
-      - daemonsets
-    verbs: ["get", "list", "watch"]
-  - apiGroups: ["batch"]
-    resources:
-      - jobs
-    verbs: ["get", "list", "watch"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
@@ -48,7 +46,7 @@ metadata:
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
-  name: {{ include "pulsegrid.fullname" . }}-otel-collector
+  name: {{ include "pulsegrid.clusterRoleName" . }}
 subjects:
   - kind: ServiceAccount
     name: {{ include "pulsegrid.otelCollectorServiceAccountName" . }}
@@ -91,6 +89,25 @@ data:
         endpoint: "https://${env:K8S_NODE_IP}:10250"
         insecure_skip_verify: true
       {{- end }}
+      {{- if $includeContainerLogs }}
+      filelog:
+        include:
+        {{- if .Values.otelCollector.containerLogs.includeNamespaces }}
+        {{- range .Values.otelCollector.containerLogs.includeNamespaces }}
+          - "/var/log/pods/{{ . }}_*/*/*.log"
+        {{- end }}
+        {{- else }}
+          - "/var/log/pods/*/*/*.log"
+        exclude:
+          - "/var/log/pods/kube-system_*/*/*.log"
+        {{- end }}
+        start_at: end
+        include_file_path: true
+        include_file_name: false
+        operators:
+          - type: container
+            id: container-parser
+      {{- end }}
     processors:
       memory_limiter:
         check_interval: 1s
@@ -113,23 +130,34 @@ data:
           - sources:
               - from: connection
       {{- end }}
+      {{- if .Values.clusterName }}
+      resource:
+        attributes:
+          - key: k8s.cluster.name
+            value: {{ .Values.clusterName | quote }}
+            action: upsert
+      {{- end }}
       resourcedetection:
-        detectors: [env, system]
+        detectors: [{{ join ", " (.Values.otelCollector.resourceDetectors | default (list "env" "system")) }}]
         timeout: 5s
       batch:
         timeout: 5s
         send_batch_size: 1024
     exporters:
+      {{- if .Values.controlPlane.enabled }}
+      otlphttp/pulsegrid:
+        endpoint: http://{{ include "pulsegrid.fullname" . }}-control-plane:{{ .Values.controlPlane.service.apiPort }}
+        encoding: json
+        compression: none
+      {{- end }}
       {{- if .Values.otelCollector.gateway.endpoint }}
       otlp/gateway:
         endpoint: {{ .Values.otelCollector.gateway.endpoint | quote }}
         tls:
           insecure: true
-      {{- else }}
-      otlphttp/pulsegrid:
-        endpoint: http://{{ include "pulsegrid.fullname" . }}-control-plane:{{ .Values.controlPlane.service.apiPort }}
-        encoding: json
-        compression: none
+      {{- end }}
+      {{- if and (not .Values.controlPlane.enabled) (not .Values.otelCollector.gateway.endpoint) }}
+      debug: {}
       {{- end }}
       {{- if .Values.modules.metrics }}
       prometheus:
@@ -142,20 +170,20 @@ data:
         {{- if .Values.modules.tracing }}
         traces:
           receivers: [otlp]
-          processors: [memory_limiter, {{ if .Values.integrations.kubernetes }}k8sattributes, {{ end }}resourcedetection, batch]
-          exporters: [{{ $primaryExporter }}]
+          processors: [{{ join ", " $processors }}]
+          exporters: [{{ join ", " $otlpExporters }}]
         {{- end }}
         {{- if .Values.modules.metrics }}
         metrics:
           receivers: [otlp{{ if $includeHostMetrics }}, hostmetrics{{ end }}{{ if .Values.integrations.kubernetes }}, kubeletstats{{ end }}]
-          processors: [memory_limiter, {{ if .Values.integrations.kubernetes }}k8sattributes, {{ end }}resourcedetection, batch]
-          exporters: [{{ $primaryExporter }}, prometheus]
+          processors: [{{ join ", " $processors }}]
+          exporters: [{{ join ", " $metricsExporters }}]
         {{- end }}
         {{- if .Values.modules.logs }}
         logs:
-          receivers: [otlp]
-          processors: [memory_limiter, {{ if .Values.integrations.kubernetes }}k8sattributes, {{ end }}resourcedetection, batch]
-          exporters: [{{ $primaryExporter }}]
+          receivers: [otlp{{ if $includeContainerLogs }}, filelog{{ end }}]
+          processors: [{{ join ", " $processors }}]
+          exporters: [{{ join ", " $otlpExporters }}]
         {{- end }}
 ---
 {{- if eq .Values.otelCollector.mode "daemonset" }}
@@ -185,10 +213,18 @@ spec:
         app.kubernetes.io/component: otel-collector
     spec:
       serviceAccountName: {{ include "pulsegrid.otelCollectorServiceAccountName" . }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       containers:
         - name: otel-collector
           image: "{{ .Values.otelCollector.image.repository }}:{{ .Values.otelCollector.image.tag }}"
           imagePullPolicy: {{ .Values.otelCollector.image.pullPolicy }}
+          {{- if $includeContainerLogs }}
+          securityContext:
+            runAsUser: 0
+          {{- end }}
           args:
             - "--config=/etc/otelcol-contrib/config.yaml"
           {{- if .Values.integrations.kubernetes }}
@@ -210,6 +246,11 @@ spec:
           volumeMounts:
             - name: otel-config
               mountPath: /etc/otelcol-contrib
+            {{- if $includeContainerLogs }}
+            - name: varlogpods
+              mountPath: /var/log/pods
+              readOnly: true
+            {{- end }}
           resources:
             {{- toYaml .Values.otelCollector.resources | nindent 12 }}
           livenessProbe:
@@ -227,6 +268,11 @@ spec:
             items:
               - key: otel-collector-config.yaml
                 path: config.yaml
+        {{- if $includeContainerLogs }}
+        - name: varlogpods
+          hostPath:
+            path: /var/log/pods
+        {{- end }}
 ---
 apiVersion: v1
 kind: Service

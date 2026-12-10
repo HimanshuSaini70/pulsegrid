@@ -1,16 +1,17 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { api } from '../api/client';
 import type {
-  ChaosFaultType,
+  ChaosType,
   LogEntry,
-  ModuleItem,
-  OverviewPayload,
+  ModuleConfig,
+  ModuleId,
+  OverviewResponse,
   StreamTelemetryEvent,
 } from '../types';
 
 interface PulseGridContextValue {
-  overview: OverviewPayload | null;
-  modules: ModuleItem[];
+  overview: OverviewResponse | null;
+  modules: ModuleConfig[];
   latestLogs: LogEntry[];
   sseConnected: boolean;
   backendHealthy: boolean;
@@ -20,16 +21,16 @@ interface PulseGridContextValue {
   refreshOverview: () => Promise<void>;
   refreshModules: () => Promise<void>;
   toggleModule: (id: string, enabled?: boolean) => Promise<void>;
-  injectChaos: (fault: ChaosFaultType) => Promise<void>;
-  toggleDemoWorkload: (enabled?: boolean) => Promise<void>;
-  isModuleEnabled: (id: string) => boolean;
+  injectChaos: (type: ChaosType | 'clear') => Promise<void>;
+  toggleDemoWorkload: (enabled: boolean) => Promise<void>;
+  isModuleEnabled: (id: ModuleId | string) => boolean;
 }
 
 const PulseGridContext = createContext<PulseGridContextValue | undefined>(undefined);
 
 export const PulseGridProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [overview, setOverview] = useState<OverviewPayload | null>(null);
-  const [modules, setModules] = useState<ModuleItem[]>([]);
+  const [overview, setOverview] = useState<OverviewResponse | null>(null);
+  const [modules, setModules] = useState<ModuleConfig[]>([]);
   const [latestLogs, setLatestLogs] = useState<LogEntry[]>([]);
   const [sseConnected, setSseConnected] = useState(false);
   const [backendHealthy, setBackendHealthy] = useState(false);
@@ -142,15 +143,15 @@ export const PulseGridProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   );
 
   const injectChaos = useCallback(
-    async (fault: ChaosFaultType) => {
-      await api.injectChaos(fault);
+    async (type: ChaosType | 'clear') => {
+      await api.injectChaos(type);
       await refreshOverview();
     },
     [refreshOverview]
   );
 
   const toggleDemoWorkload = useCallback(
-    async (enabled?: boolean) => {
+    async (enabled: boolean) => {
       await api.toggleDemoWorkload(enabled);
       await refreshOverview();
     },
@@ -158,13 +159,13 @@ export const PulseGridProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   );
 
   const isModuleEnabled = useCallback(
-    (id: string) => {
+    (id: ModuleId | string) => {
       if (modules.length > 0) {
         const mod = modules.find((m) => m.id === id);
         if (mod) return mod.enabled;
       }
       if (overview?.enabledModules) {
-        return overview.enabledModules.includes(id);
+        return overview.enabledModules.includes(id as ModuleId);
       }
       return true;
     },

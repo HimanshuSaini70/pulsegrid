@@ -320,6 +320,9 @@ function updateSimulatedInfra(nowIso: string): void {
   ];
 
   for (const r of resources) {
+    if (r.type === 'k8s' && store.k8sSummary.connected) {
+      continue;
+    }
     store.infraResources.set(r.id, r);
   }
 }

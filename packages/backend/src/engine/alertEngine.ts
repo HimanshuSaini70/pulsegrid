@@ -141,6 +141,71 @@ export function evaluateAlerts(): AlertIncident[] {
           resolveForRuleKey(rule.id, mon.name);
         }
       }
+    } else if (rule.metric === 'k8sPodCrashLoop') {
+      if (!store.k8sSummary.connected) continue;
+      for (const res of store.infraResources.values()) {
+        if (
+          res.type !== 'k8s' ||
+          res.subtype !== 'pod' ||
+          res.labels?.source !== 'kubernetes-api'
+        ) {
+          continue;
+        }
+        const recentDelta = store.getRecentPodRestartDelta(res.id);
+        const isTriggered = res.status === 'critical' || recentDelta > 0;
+        const val = isTriggered
+          ? Math.max(1, Number(res.metrics.restarts || 0), recentDelta)
+          : 0;
+        const key = `${rule.id}::${res.name}`;
+        if (matchesCondition(val, rule.condition, rule.threshold)) {
+          activeKeys.add(key);
+          const ns = res.labels.namespace || 'default';
+          upsertIncident(
+            rule,
+            res.name,
+            val,
+            `Kubernetes pod ${ns}/${res.name} is ${res.metrics.phase || res.status} (restarts=${res.metrics.restarts ?? 0}, 5m delta=${recentDelta})`,
+            {
+              resourceId: res.id,
+              namespace: ns,
+              pod: res.name,
+              phase: String(res.metrics.phase || ''),
+              restarts: String(res.metrics.restarts ?? 0),
+            }
+          );
+        } else {
+          resolveForRuleKey(rule.id, res.name);
+        }
+      }
+    } else if (rule.metric === 'k8sNodeNotReady') {
+      if (!store.k8sSummary.connected) continue;
+      for (const res of store.infraResources.values()) {
+        if (
+          res.type !== 'k8s' ||
+          res.subtype !== 'node' ||
+          res.labels?.source !== 'kubernetes-api'
+        ) {
+          continue;
+        }
+        const notReady = res.metrics.ready !== 'Ready' ? 1 : 0;
+        const key = `${rule.id}::${res.name}`;
+        if (matchesCondition(notReady, rule.condition, rule.threshold)) {
+          activeKeys.add(key);
+          upsertIncident(
+            rule,
+            res.name,
+            1,
+            `Kubernetes node ${res.name} is NotReady`,
+            {
+              resourceId: res.id,
+              node: res.name,
+              cluster: res.labels.cluster || '',
+            }
+          );
+        } else {
+          resolveForRuleKey(rule.id, res.name);
+        }
+      }
     }
   }
 

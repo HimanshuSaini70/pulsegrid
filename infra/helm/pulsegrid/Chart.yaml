@@ -11,6 +11,7 @@ keywords:
   - grafana
   - sre
   - mcp
-home: https://github.com/pulsegrid/pulsegrid
+  - kubernetes
+home: https://github.com/HimanshuSaini70/pulsegrid
 maintainers:
   - name: PulseGrid Maintainers

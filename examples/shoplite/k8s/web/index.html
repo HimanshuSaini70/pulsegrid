@@ -71,7 +71,7 @@
       gap: 8px;
       align-items: center;
     }
-    button {
+    button, .btn-link {
       border: 1px solid var(--border);
       background: var(--surface-2);
       color: var(--text);
@@ -81,22 +81,27 @@
       font-weight: 600;
       cursor: pointer;
       transition: all 0.15s ease;
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
     }
-    button:hover { border-color: var(--accent); transform: translateY(-1px); }
+    button:hover, .btn-link:hover { border-color: var(--accent); transform: translateY(-1px); }
     button:disabled { opacity: 0.55; cursor: not-allowed; transform: none; }
-    button.primary {
+    button.primary, .btn-link.primary {
       background: var(--accent);
       border-color: var(--accent);
       color: #fff;
     }
-    button.primary:hover { background: var(--accent-hover); }
+    button.primary:hover, .btn-link.primary:hover { background: var(--accent-hover); }
     button.warn { border-color: rgba(245, 158, 11, 0.45); color: #fbbf24; }
     button.danger { border-color: rgba(239, 68, 68, 0.45); color: #f87171; }
+    button.ok { border-color: rgba(16, 185, 129, 0.45); color: #34d399; }
     .stats-grid {
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
       gap: 14px;
-      margin-bottom: 24px;
+      margin-bottom: 20px;
     }
     .stat-card {
       background: var(--surface);
@@ -116,6 +121,160 @@
       font-weight: 700;
       font-variant-numeric: tabular-nums;
     }
+    .traffic-lab {
+      background: linear-gradient(180deg, rgba(99, 102, 241, 0.08) 0%, var(--surface) 100%);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 18px;
+      margin-bottom: 22px;
+    }
+    .tl-header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 14px;
+    }
+    .tl-header h2 {
+      margin: 0;
+      font-size: 1.08rem;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .tl-header p {
+      margin: 3px 0 0;
+      color: var(--muted);
+      font-size: 0.83rem;
+    }
+    .tl-links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+    .tl-bursts {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 14px;
+    }
+    .tl-controls {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 14px;
+      padding: 12px 14px;
+      background: rgba(11, 16, 32, 0.5);
+      border: 1px solid rgba(38, 50, 85, 0.75);
+      border-radius: 10px;
+      margin-bottom: 14px;
+    }
+    .tl-toggle-group {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 16px;
+    }
+    .switch-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      cursor: pointer;
+      font-size: 0.88rem;
+      font-weight: 600;
+      user-select: none;
+    }
+    .switch {
+      position: relative;
+      display: inline-block;
+      width: 44px;
+      height: 24px;
+    }
+    .switch input {
+      opacity: 0;
+      width: 0;
+      height: 0;
+    }
+    .slider {
+      position: absolute;
+      inset: 0;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      transition: 0.2s;
+    }
+    .slider::before {
+      content: "";
+      position: absolute;
+      height: 18px;
+      width: 18px;
+      left: 2px;
+      top: 2px;
+      background: var(--muted);
+      border-radius: 50%;
+      transition: 0.2s;
+    }
+    .switch input:checked + .slider {
+      background: rgba(16, 185, 129, 0.25);
+      border-color: var(--ok);
+    }
+    .switch input:checked + .slider::before {
+      transform: translateX(20px);
+      background: var(--ok);
+    }
+    .rps-control {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 0.85rem;
+      color: var(--muted);
+    }
+    .rps-control input[type="range"] {
+      accent-color: var(--accent);
+      width: 140px;
+      cursor: pointer;
+    }
+    .rps-pill {
+      display: inline-block;
+      min-width: 58px;
+      text-align: center;
+      padding: 3px 8px;
+      border-radius: 6px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      color: var(--text);
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+    }
+    .tl-metrics {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+      gap: 10px;
+    }
+    .tl-metric {
+      background: rgba(11, 16, 32, 0.55);
+      border: 1px solid rgba(38, 50, 85, 0.75);
+      border-radius: 10px;
+      padding: 10px 12px;
+    }
+    .tl-metric-label {
+      color: var(--muted);
+      font-size: 0.74rem;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+    .tl-metric-val {
+      margin-top: 4px;
+      font-size: 1.25rem;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+    }
+    .tl-metric-val.ok { color: #34d399; }
+    .tl-metric-val.warn { color: #fbbf24; }
+    .tl-metric-val.err { color: #f87171; }
     .search-bar {
       display: flex;
       gap: 10px;
@@ -263,6 +422,57 @@
       <div class="stat-card"><div class="stat-label">Orders Placed</div><div class="stat-value" id="stat-orders">—</div></div>
       <div class="stat-card"><div class="stat-label">Units Sold</div><div class="stat-value" id="stat-units">—</div></div>
       <div class="stat-card"><div class="stat-label">Catalog Items</div><div class="stat-value" id="stat-products">—</div></div>
+    </section>
+
+    <section class="traffic-lab" aria-label="Traffic Lab">
+      <div class="tl-header">
+        <div>
+          <h2>⚡ Traffic Lab</h2>
+          <p>Generate realistic request bursts or continuous background traffic into PulseGrid</p>
+        </div>
+        <div class="tl-links">
+          <a class="btn-link primary" href="http://172.18.0.2:30410" target="_blank" rel="noopener noreferrer">Open PulseGrid Console ↗</a>
+          <a class="btn-link" href="http://localhost:4100" target="_blank" rel="noopener noreferrer">Localhost :4100 ↗</a>
+        </div>
+      </div>
+
+      <div class="tl-bursts">
+        <button type="button" class="ok" data-burst="browse">Browse ×50</button>
+        <button type="button" class="primary" data-burst="checkout">Checkout storm ×30</button>
+        <button type="button" data-burst="cache-miss">Cache miss storm ×40</button>
+        <button type="button" class="warn" data-burst="slow">Slow queries ×10</button>
+        <button type="button" class="danger" data-burst="errors">Error burst ×20</button>
+        <button type="button" class="warn" data-burst="client-errors">404/400 mix ×20</button>
+      </div>
+
+      <div class="tl-controls">
+        <div class="tl-toggle-group">
+          <label class="switch-label" for="tl-continuous">
+            <span class="switch">
+              <input type="checkbox" id="tl-continuous" />
+              <span class="slider"></span>
+            </span>
+            <span>Continuous traffic</span>
+          </label>
+          <div class="rps-control">
+            <label for="tl-rps">Rate:</label>
+            <input id="tl-rps" type="range" min="1" max="20" value="5" />
+            <span class="rps-pill"><span id="tl-rps-val">5</span> RPS</span>
+          </div>
+        </div>
+        <div class="toolbar">
+          <span class="muted" id="tl-status">Idle</span>
+          <button type="button" id="tl-reset">Reset Counters</button>
+        </div>
+      </div>
+
+      <div class="tl-metrics">
+        <div class="tl-metric"><div class="tl-metric-label">Sent</div><div class="tl-metric-val" id="tl-sent">0</div></div>
+        <div class="tl-metric"><div class="tl-metric-label">2xx</div><div class="tl-metric-val ok" id="tl-2xx">0</div></div>
+        <div class="tl-metric"><div class="tl-metric-label">4xx</div><div class="tl-metric-val warn" id="tl-4xx">0</div></div>
+        <div class="tl-metric"><div class="tl-metric-label">5xx</div><div class="tl-metric-val err" id="tl-5xx">0</div></div>
+        <div class="tl-metric"><div class="tl-metric-label">Avg Latency (ms)</div><div class="tl-metric-val" id="tl-latency">0</div></div>
+      </div>
     </section>
 
     <div class="search-bar">
@@ -432,6 +642,228 @@
     function escapeAttr(s) {
       return String(s ?? '').replace(/['"\\]/g, '');
     }
+
+    // --- Traffic Lab ---
+    const tlStats = { sent: 0, s2xx: 0, s4xx: 0, s5xx: 0, completed: 0, totalMs: 0 };
+    let continuousTimer = null;
+    let continuousCounter = 0;
+
+    function updateTlUi() {
+      document.getElementById('tl-sent').textContent = String(tlStats.sent);
+      document.getElementById('tl-2xx').textContent = String(tlStats.s2xx);
+      document.getElementById('tl-4xx').textContent = String(tlStats.s4xx);
+      document.getElementById('tl-5xx').textContent = String(tlStats.s5xx);
+      const avg = tlStats.completed > 0 ? Math.round(tlStats.totalMs / tlStats.completed) : 0;
+      document.getElementById('tl-latency').textContent = String(avg);
+    }
+
+    function randInt(min, max) {
+      return Math.floor(Math.random() * (max - min + 1)) + min;
+    }
+
+    async function sendTrafficRequest(spec) {
+      tlStats.sent += 1;
+      updateTlUi();
+      const start = performance.now();
+      try {
+        const res = await fetch(spec.url, spec.opts || {});
+        const elapsed = performance.now() - start;
+        tlStats.completed += 1;
+        tlStats.totalMs += elapsed;
+        if (res.status >= 200 && res.status < 300) tlStats.s2xx += 1;
+        else if (res.status >= 400 && res.status < 500) tlStats.s4xx += 1;
+        else if (res.status >= 500) tlStats.s5xx += 1;
+      } catch {
+        const elapsed = performance.now() - start;
+        tlStats.completed += 1;
+        tlStats.totalMs += elapsed;
+        tlStats.s5xx += 1;
+      }
+      updateTlUi();
+    }
+
+    function pickBrowseSpec(i) {
+      const id = (i % 12) + 1;
+      switch (i % 6) {
+        case 0: return { url: '/api/products' };
+        case 1: return { url: `/api/products/${id}` };
+        case 2: return { url: `/api/recommendations/${id}` };
+        case 3: return { url: `/api/search?q=${i % 2 === 0 ? 'audio' : 'desk'}` };
+        case 4: return { url: '/api/stats' };
+        default: return { url: '/api/inventory' };
+      }
+    }
+
+    function pickBurstSpecs(kind) {
+      const specs = [];
+      if (kind === 'browse') {
+        for (let i = 0; i < 50; i += 1) specs.push(pickBrowseSpec(i));
+      } else if (kind === 'checkout') {
+        for (let i = 0; i < 30; i += 1) {
+          const pid = randInt(1, 12);
+          specs.push({
+            url: '/api/orders',
+            opts: {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ productId: pid, quantity: 1, customerEmail: 'traffic-lab@shoplite.local' }),
+            },
+          });
+        }
+      } else if (kind === 'cache-miss') {
+        for (let i = 0; i < 40; i += 1) {
+          const pid = (i % 12) + 1;
+          if (i % 4 === 0) {
+            specs.push({
+              url: `/api/products/${pid}/stock`,
+              opts: {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ delta: 1 }),
+              },
+            });
+          } else if (i % 2 === 0) {
+            specs.push({ url: `/api/recommendations/${pid}` });
+          } else {
+            specs.push({ url: `/api/products/${pid}` });
+          }
+        }
+      } else if (kind === 'slow') {
+        for (let i = 0; i < 10; i += 1) specs.push({ url: '/api/slow' });
+      } else if (kind === 'errors') {
+        for (let i = 0; i < 20; i += 1) specs.push({ url: '/api/error' });
+      } else if (kind === 'client-errors') {
+        for (let i = 0; i < 20; i += 1) {
+          switch (i % 4) {
+            case 0:
+              specs.push({ url: '/api/nonexistent-route' });
+              break;
+            case 1:
+              specs.push({ url: `/api/products/${13 + (i % 3)}` });
+              break;
+            case 2:
+              specs.push({
+                url: '/api/orders',
+                opts: {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({}),
+                },
+              });
+              break;
+            default:
+              specs.push({
+                url: '/api/orders',
+                opts: {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ productId: randInt(1, 12), quantity: 999 }),
+                },
+              });
+          }
+        }
+      }
+      return specs;
+    }
+
+    function pickContinuousSpec() {
+      continuousCounter += 1;
+      const i = continuousCounter;
+      const pid = (i % 12) + 1;
+      if (i % 20 === 0) return { url: '/api/error' };
+      if (i % 12 === 0) return { url: '/api/slow' };
+      switch (i % 10) {
+        case 0: return { url: '/api/products' };
+        case 1: return { url: `/api/products/${(i % 15) + 1}` };
+        case 2: return { url: `/api/recommendations/${pid}` };
+        case 3: return { url: `/api/search?q=${i % 3 === 0 ? 'nonexistent' : 'audio'}` };
+        case 4: return { url: '/api/stats' };
+        case 5: return { url: '/api/inventory' };
+        case 6: return { url: '/api/health/deep' };
+        case 7:
+          return {
+            url: '/api/orders',
+            opts: {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(i % 7 === 0 ? {} : { productId: pid, quantity: 1, customerEmail: 'continuous@shoplite.local' }),
+            },
+          };
+        case 8:
+          return {
+            url: `/api/products/${pid}/stock`,
+            opts: {
+              method: 'PATCH',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ delta: 1 }),
+            },
+          };
+        default: return { url: '/api/nonexistent-route' };
+      }
+    }
+
+    async function runBurst(kind, btn) {
+      const specs = pickBurstSpecs(kind);
+      const originalLabel = btn.textContent;
+      btn.disabled = true;
+      document.getElementById('tl-status').textContent = `Running ${originalLabel}...`;
+      const concurrency = kind === 'slow' ? 5 : 8;
+      let idx = 0;
+      async function worker() {
+        while (idx < specs.length) {
+          const current = specs[idx];
+          idx += 1;
+          await sendTrafficRequest(current);
+        }
+      }
+      try {
+        await Promise.all(Array.from({ length: Math.min(concurrency, specs.length) }, worker));
+        showToast(`Burst complete: ${originalLabel} (${specs.length} requests)`, 'ok');
+        if (kind === 'checkout' || kind === 'cache-miss') {
+          refreshAll();
+        }
+      } finally {
+        btn.disabled = false;
+        const active = document.getElementById('tl-continuous').checked;
+        document.getElementById('tl-status').textContent = active
+          ? `Running @ ${document.getElementById('tl-rps').value} RPS`
+          : 'Idle';
+      }
+    }
+
+    function updateContinuousTraffic() {
+      if (continuousTimer) {
+        clearInterval(continuousTimer);
+        continuousTimer = null;
+      }
+      const active = document.getElementById('tl-continuous').checked;
+      const rps = Number(document.getElementById('tl-rps').value) || 5;
+      document.getElementById('tl-rps-val').textContent = String(rps);
+      if (!active) {
+        document.getElementById('tl-status').textContent = 'Idle';
+        return;
+      }
+      document.getElementById('tl-status').textContent = `Running @ ${rps} RPS`;
+      const intervalMs = Math.max(50, Math.round(1000 / rps));
+      continuousTimer = setInterval(() => {
+        sendTrafficRequest(pickContinuousSpec());
+      }, intervalMs);
+    }
+
+    document.querySelectorAll('[data-burst]').forEach((btn) => {
+      btn.addEventListener('click', () => runBurst(btn.getAttribute('data-burst'), btn));
+    });
+    document.getElementById('tl-continuous').addEventListener('change', updateContinuousTraffic);
+    document.getElementById('tl-rps').addEventListener('input', updateContinuousTraffic);
+    document.getElementById('tl-reset').addEventListener('click', () => {
+      tlStats.sent = 0;
+      tlStats.s2xx = 0;
+      tlStats.s4xx = 0;
+      tlStats.s5xx = 0;
+      tlStats.completed = 0;
+      tlStats.totalMs = 0;
+      updateTlUi();
+    });
 
     let searchTimer = null;
     document.getElementById('search-input').addEventListener('input', (e) => {

@@ -42,10 +42,19 @@ jobs:
       - name: Setup Helm
         uses: azure/setup-helm@v4
 
-      - name: Lint Helm chart
+      - name: Lint Helm chart across all profiles
         run: |
           helm lint infra/helm/pulsegrid
           helm lint infra/helm/pulsegrid -f infra/helm/pulsegrid/values-kind.yaml
+          helm lint infra/helm/pulsegrid -f infra/helm/pulsegrid/values-gke.yaml
+          helm lint infra/helm/pulsegrid -f infra/helm/pulsegrid/values-eks.yaml
+          helm lint infra/helm/pulsegrid -f infra/helm/pulsegrid/values-aks.yaml
+
+      - name: Build PulseGrid Control Plane Docker image
+        run: docker build --platform linux/amd64 -f deploy/docker/control-plane.Dockerfile -t ghcr.io/himanshusaini70/pulsegrid-control-plane:ci .
+
+      - name: Build PulseGrid MCP Server Docker image
+        run: docker build --platform linux/amd64 -f deploy/docker/mcp-server.Dockerfile -t ghcr.io/himanshusaini70/pulsegrid-mcp-server:ci .
 
       - name: Build ShopLite example container image
         run: docker build -t shoplite-app:ci examples/shoplite/app

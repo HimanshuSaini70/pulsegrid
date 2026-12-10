@@ -1,288 +1,449 @@
-export type HealthStatus = 'healthy' | 'degraded' | 'critical' | 'firing' | 'enabled' | 'disabled' | 'acked' | 'resolved' | 'unknown';
+export type ModuleId =
+  | 'metrics'
+  | 'logs'
+  | 'tracing'
+  | 'uptime'
+  | 'alerts'
+  | 'slo'
+  | 'mcp'
+  | 'ebpf'
+  | 'grafana'
+  | 'clickhouse';
 
-export type ChaosFaultType =
-  | 'none'
-  | 'latency_spike'
-  | 'error_burst'
-  | 'redis_outage'
-  | 'db_saturation'
-  | 'pod_crashloop'
-  | 'clear';
-
-export interface OverviewKpis {
-  rps: number;
-  errorRate: number;
-  p95LatencyMs: number;
-  p99LatencyMs: number;
-  activeHosts: number;
-  healthyPods: number;
-  totalPods: number;
-  uptimeAvg: number;
-  activeAlerts: number;
-  avgSloBudget: number;
-}
-
-export interface LatencyPoint {
-  timestamp: string;
-  time?: string;
-  rps: number;
-  errorRate?: number;
-  p50: number;
-  p95: number;
-  p99: number;
-}
-
-export interface ServiceNodeSummary {
-  id?: string;
+export interface ModuleConfig {
+  id: ModuleId;
   name: string;
-  status: 'healthy' | 'degraded' | 'critical';
-  rps: number;
-  errorRate: number;
-  p50Ms?: number;
-  p95Ms: number;
-  p99Ms?: number;
-  tier?: string;
-  language?: string;
-  instances?: number;
-}
-
-export interface AlertIncident {
-  id: string;
-  ruleId?: string;
-  title: string;
-  service: string;
-  severity: 'critical' | 'warning' | 'info' | 'high' | 'medium' | 'low';
-  status: 'firing' | 'acked' | 'resolved';
-  message?: string;
-  summary?: string;
-  metric?: string;
-  currentValue?: number | string;
-  threshold?: number | string;
-  firedAt: string;
-  ackedAt?: string;
-  resolvedAt?: string;
-}
-
-export interface AlertRule {
-  id: string;
-  name: string;
-  service: string;
-  expr?: string;
-  condition?: string;
-  severity: 'critical' | 'warning' | 'info';
-  threshold?: string | number;
-  enabled: boolean;
-  forDuration?: string;
-}
-
-export interface RcaSummary {
-  incidentId?: string;
-  title?: string;
-  rootCause: string;
-  rootCauseService?: string;
-  confidence: number;
-  summary?: string;
-  impactedServices?: string[];
-  causalChain: string[];
-  evidence?: string[];
-  remediation?: string[];
-  remediationCommands?: string[];
-  generatedAt?: string;
-  status?: string;
-}
-
-export interface OverviewPayload {
-  kpis: OverviewKpis;
-  latencySeries: LatencyPoint[];
-  services: ServiceNodeSummary[];
-  activeAlerts: AlertIncident[];
-  rcaSummary: RcaSummary | null;
-  enabledModules: string[];
-  activeChaos: string | null;
-  demoWorkloadEnabled: boolean;
-}
-
-export interface ModuleItem {
-  id: string;
-  name: string;
+  category: string;
   description: string;
-  category?: string;
   enabled: boolean;
-  route?: string;
-  ports?: string[];
-  containers?: string[];
-  dependencies?: string[];
-  status?: string;
+  port: number;
+  dockerProfile: string;
+  helmKey: string;
+  status: 'active' | 'disabled' | 'external-ready';
+  features: string[];
 }
 
-export interface GeneratedConfigPayload {
-  dockerComposeCli?: string;
-  cliCommand?: string;
-  otelCollectorConfig?: string;
-  otelConfig?: string;
-  prometheusConfig?: string;
-  helmValues?: string;
-  envFlags?: string;
-  enabledModules?: string[];
+export interface GeneratedConfigs {
+  dockerComposeCmd: string;
+  otelCollectorYaml: string;
+  prometheusYaml: string;
+  helmValuesYaml: string;
+  envFile: string;
+  enabledProfiles: string[];
 }
 
-export interface IntegrationItem {
+export interface IntegrationConfig {
   id: string;
   name: string;
   category: string;
   description: string;
   enabled: boolean;
-  protocol?: string;
-  port?: number | string;
-  status?: string;
-  metricsCount?: number;
-  tags?: string[];
+  status: 'active' | 'disabled';
+  metricsCount: number;
+  tags: string[];
 }
 
 export interface IntegrationSnippet {
   id: string;
-  name?: string;
-  installScript?: string;
-  install?: string;
-  yamlConfig?: string;
-  config?: string;
-  verifyCommand?: string;
-  verify?: string;
+  name: string;
+  installScript: string;
+  configYaml: string;
+  verifyCommand: string;
+  docsAnchor: string;
 }
 
-export type InfraTypeFilter = 'all' | 'vm' | 'k8s' | 'docker' | 'redis' | 'database' | 'cloud';
+export type InfraType = 'vm' | 'k8s' | 'docker' | 'redis' | 'database' | 'cloud';
+export type InfraTypeFilter = 'all' | InfraType;
+export type K8sSubtype = 'node' | 'pod' | 'deployment';
 
 export interface InfraResource {
   id: string;
   name: string;
-  type: 'vm' | 'k8s' | 'docker' | 'redis' | 'database' | 'cloud' | string;
-  status: 'healthy' | 'degraded' | 'critical';
+  type: InfraType;
+  subtype: string;
+  region: string;
+  status: 'healthy' | 'warning' | 'critical';
   isLiveHost?: boolean;
-  region?: string;
-  zone?: string;
-  ip?: string;
-  os?: string;
-  cpuPct: number;
-  memPct: number;
-  memUsedGb?: number;
-  memTotalGb?: number;
-  diskPct: number;
-  networkRxMbps?: number;
-  networkTxMbps?: number;
-  uptimeSeconds?: number;
-  details?: Record<string, string | number | boolean>;
-  metrics?: Record<string, string | number>;
+  cpuPercent: number;
+  memoryPercent: number;
+  diskPercent: number;
+  networkMbps: number;
+  uptimeSec: number;
+  labels: Record<string, string>;
+  metrics: Record<string, number | string>;
+  lastSeen: string;
 }
 
-export interface MetricPoint {
-  timestamp: string;
-  service: string;
+export interface InfraSummary {
+  total: number;
+  healthy: number;
+  warning: number;
+  critical: number;
+  byType: Record<string, number>;
+}
+
+export interface InfraResponse {
+  resources: InfraResource[];
+  summary: InfraSummary;
+}
+
+export interface K8sSummary {
+  connected: boolean;
+  mode: 'in-cluster' | 'proxy' | 'disabled';
+  error?: string;
+  cluster: {
+    name: string;
+    provider: 'kind' | 'gke' | 'eks' | 'aks' | 'openshift' | 'unknown';
+    version: string;
+    nodeCount: number;
+    namespaceCount: number;
+    podCount: number;
+    runningPods: number;
+    deploymentCount: number;
+  };
+  namespaces: Array<{
+    name: string;
+    pods: number;
+    runningPods: number;
+    deployments: number;
+  }>;
+  lastSyncAt: string | null;
+}
+
+export interface HostMetrics {
+  hostname: string;
+  cpuPercent: number;
+  memoryPercent: number;
+  diskPercent: number;
+  loadAvg: number[];
+  totalMemGb: number;
+  freeMemGb: number;
+  uptimeSec: number;
+}
+
+export interface MetricSeriesPoint {
+  ts: number;
+  time: string;
+  rps: number;
+  p50: number;
+  p95: number;
+  p99: number;
+  errorRate: number;
+  cpuAvg: number;
+  memAvg: number;
+}
+
+export interface ServiceStats {
+  name: string;
   rps: number;
   errorRate: number;
-  p50Ms: number;
+  p50Ms?: number;
   p95Ms: number;
-  p99Ms: number;
-  cpuPct?: number;
-  memMb?: number;
+  p99Ms?: number;
+  status?: 'healthy' | 'degraded' | 'critical';
+  spansCount?: number;
 }
 
-export interface SpanItem {
+export interface MetricsResponse {
+  series: MetricSeriesPoint[];
+  services: ServiceStats[];
+  host: HostMetrics;
+  externalBackends: Record<string, { url: string; reachable: boolean }>;
+}
+
+export type SpanKind = 'server' | 'client' | 'internal' | 'db' | 'cache';
+
+export interface SpanRecord {
   spanId: string;
-  parentSpanId?: string | null;
+  parentSpanId?: string;
   traceId: string;
   service: string;
   operation: string;
-  startTimeMs: number;
+  kind: SpanKind;
+  startOffsetMs: number;
   durationMs: number;
-  status: 'ok' | 'error' | 'unset' | string;
-  kind?: string;
-  attributes?: Record<string, string | number | boolean>;
-  events?: Array<{ name: string; timestamp?: string; attributes?: Record<string, unknown> }>;
+  status: 'ok' | 'error';
+  tags: Record<string, string | number | boolean>;
+  errorMessage?: string;
 }
 
 export interface TraceSummary {
   traceId: string;
   rootService: string;
   rootOperation: string;
+  startTimeMs: number;
   durationMs: number;
   spanCount: number;
-  status: 'ok' | 'error';
-  hasError?: boolean;
-  source?: 'OTLP' | 'SIM' | string;
-  timestamp: string;
-  services?: string[];
-  spans?: SpanItem[];
+  hasError: boolean;
+  source: 'otlp' | 'simulator';
+  services: string[];
 }
 
-export interface TopologyEdge {
-  source: string;
-  target: string;
-  rps: number;
-  errorRate: number;
-  latencyMs: number;
-  protocol?: string;
+export interface TraceRecord extends TraceSummary {
+  spans: SpanRecord[];
 }
 
-export interface TopologyPayload {
-  nodes: ServiceNodeSummary[];
-  edges: TopologyEdge[];
+export interface TraceDetailResponse {
+  trace: TraceRecord;
+  correlatedLogs: LogEntry[];
 }
+
+export type LogSeverity = 'DEBUG' | 'INFO' | 'WARN' | 'ERROR';
 
 export interface LogEntry {
   id: string;
   timestamp: string;
-  severity: 'TRACE' | 'DEBUG' | 'INFO' | 'WARN' | 'ERROR' | 'FATAL' | string;
+  severity: LogSeverity;
   service: string;
-  message: string;
+  host: string;
   traceId?: string;
   spanId?: string;
-  host?: string;
-  attributes?: Record<string, unknown>;
+  message: string;
+  source: 'otlp' | 'system' | 'simulator';
+  attributes: Record<string, unknown>;
+}
+
+export interface LogVolumeBucket {
+  time: string;
+  info: number;
+  warn: number;
+  error: number;
+}
+
+export interface LogsResponse {
+  logs: LogEntry[];
+  volume: LogVolumeBucket[];
+  total: number;
+}
+
+export type UptimeStatus = 'up' | 'degraded' | 'down';
+
+export interface UptimeCheck {
+  timestamp: string;
+  status: UptimeStatus;
+  latencyMs: number;
+  statusCode: number;
+  error?: string;
 }
 
 export interface UptimeMonitor {
   id: string;
   name: string;
   url: string;
-  method?: string;
-  intervalSeconds?: number;
-  status: 'up' | 'down' | 'degraded' | 'healthy' | 'critical' | string;
-  statusCode?: number;
-  latencyMs: number;
-  uptime24h?: number;
-  uptime30d?: number;
+  method: string;
+  intervalSec: number;
+  status: UptimeStatus;
+  uptime24h: number;
+  avgLatencyMs: number;
+  lastStatusCode: number;
+  sslDaysRemaining: number | null;
   lastCheckedAt: string;
-  history: Array<{ status: 'up' | 'down' | 'degraded' | number; latencyMs?: number; timestamp?: string }>;
-  sslDaysRemaining?: number;
-  error?: string;
+  checks: UptimeCheck[];
 }
 
-export interface SloItem {
+export interface UptimeSummary {
+  total: number;
+  up: number;
+  degraded: number;
+  down: number;
+  avgUptime24h: number;
+  avgLatencyMs: number;
+}
+
+export interface UptimeResponse {
+  monitors: UptimeMonitor[];
+  summary: UptimeSummary;
+}
+
+export interface SloConfig {
   id: string;
   name: string;
   service: string;
-  type: 'availability' | 'latency' | string;
-  targetPct: number;
-  currentPct: number;
-  window: string;
-  errorBudgetRemainingPct: number;
+  type: 'availability' | 'latency';
+  targetPercent: number;
+  thresholdMs?: number;
+  windowDays: number;
+}
+
+export interface SloStatus extends SloConfig {
+  currentSli: number;
+  compliant: boolean;
+  errorBudgetRemainingPercent: number;
   burnRate5m: number;
   burnRate1h: number;
   burnRate6h: number;
-  status: 'healthy' | 'degraded' | 'critical' | string;
-  latencyThresholdMs?: number;
+  policyAction: string;
+}
+
+export type AlertSeverity = 'critical' | 'warning' | 'info';
+export type AlertStatus = 'firing' | 'acknowledged' | 'resolved';
+
+export interface AlertRule {
+  id: string;
+  name: string;
+  service: string;
+  metric: 'errorRate' | 'p95Ms' | 'cpuPercent' | 'memoryPercent' | 'uptimeDown' | 'burnRate';
+  condition: '>' | '>=' | '<';
+  threshold: number;
+  severity: AlertSeverity;
+  enabled: boolean;
+  description: string;
+  windowSec: number;
+}
+
+export interface AlertIncident {
+  id: string;
+  ruleId: string;
+  name: string;
+  service: string;
+  severity: AlertSeverity;
+  status: AlertStatus;
+  message: string;
+  value: number;
+  threshold: number;
+  firedAt: string;
+  acknowledgedAt?: string;
+  resolvedAt?: string;
+  labels: Record<string, string>;
+}
+
+export interface AlertsResponse {
+  incidents: AlertIncident[];
+  rules: AlertRule[];
+  summary: {
+    firing: number;
+    acknowledged: number;
+    resolved: number;
+  };
+}
+
+export interface RcaCausalStep {
+  step: number;
+  component: string;
+  signal: 'metric' | 'trace' | 'log' | 'infra' | 'alert';
+  detail: string;
+}
+
+export interface RcaRemediation {
+  title: string;
+  command: string;
+  priority: 'high' | 'medium' | 'low';
+}
+
+export interface RcaReport {
+  generatedAt: string;
+  status: 'healthy' | 'incident_detected';
+  confidencePercent: number;
+  rootCauseService: string;
+  rootCauseTitle: string;
+  summary: string;
+  causalChain: RcaCausalStep[];
+  affectedServices: string[];
+  evidenceTraceIds: string[];
+  remediations: RcaRemediation[];
+}
+
+export type ChaosType =
+  | 'latency_spike'
+  | 'error_burst'
+  | 'redis_outage'
+  | 'db_saturation'
+  | 'pod_crashloop';
+
+export interface ActiveChaos {
+  type: ChaosType;
+  expiresAt: number;
+}
+
+export interface TopologyNode {
+  id: string;
+  label: string;
+  type: 'gateway' | 'service' | 'cache' | 'database';
+  rps: number;
+  errorRate: number;
+  p95Ms: number;
+  status: 'healthy' | 'degraded' | 'critical';
+}
+
+export interface TopologyEdge {
+  source: string;
+  target: string;
+  rps: number;
+  avgLatencyMs: number;
+  errorRate: number;
+}
+
+export interface TopologyResponse {
+  nodes: TopologyNode[];
+  edges: TopologyEdge[];
+}
+
+export interface HealthResponse {
+  status: string;
+  uptimeSec: number;
+  timestamp: string;
+  demoWorkloadEnabled: boolean;
+  activeChaos: { type: string; expiresAt: number } | null;
+  enabledModules: ModuleId[];
+  host: {
+    hostname: string;
+    cpuPercent: number;
+    memoryPercent: number;
+  };
+}
+
+export interface OverviewResponse {
+  kpis: {
+    rps: number;
+    errorRate: number;
+    p95LatencyMs: number;
+    p99LatencyMs: number;
+    activeHosts: number;
+    healthyPods: number;
+    totalPods: number;
+    uptimeAvg: number;
+    activeAlerts: number;
+    avgSloBudget: number;
+  };
+  latencySeries: Array<{
+    ts: number;
+    time: string;
+    rps: number;
+    p50: number;
+    p95: number;
+    p99: number;
+    errorRate: number;
+  }>;
+  services: Array<{
+    name: string;
+    rps: number;
+    errorRate: number;
+    p95Ms: number;
+    status: 'healthy' | 'degraded' | 'critical';
+    spansCount: number;
+  }>;
+  activeAlerts: AlertIncident[];
+  rcaSummary: RcaReport;
+  enabledModules: ModuleId[];
+  activeChaos: { type: string; expiresAt: number } | null;
+  demoWorkloadEnabled: boolean;
+}
+
+export interface McpToolInfo {
+  name: string;
+  description: string;
 }
 
 export interface McpExecuteResult {
   tool: string;
-  durationMs?: number;
-  status?: string;
-  result?: unknown;
-  error?: string;
+  args: Record<string, unknown>;
+  result: unknown;
+  durationMs: number;
+  timestamp: string;
 }
 
 export interface StreamTelemetryEvent {
   timestamp: string;
-  overview: OverviewPayload;
+  overview: OverviewResponse;
   latestLogs: LogEntry[];
 }

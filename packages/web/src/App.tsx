@@ -1,6 +1,7 @@
 import React from 'react';
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { PulseGridProvider } from './context/PulseGridContext';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { LandingPage } from './pages/LandingPage';
 import { DocsPage } from './pages/DocsPage';
 import { ConsoleLayout } from './pages/ConsoleLayout';
@@ -15,6 +16,11 @@ import { AlertsPage } from './pages/AlertsPage';
 import { IntegrationsPage } from './pages/IntegrationsPage';
 import { McpStudioPage } from './pages/McpStudioPage';
 
+const RouteGuard: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const location = useLocation();
+  return <ErrorBoundary key={location.pathname}>{children}</ErrorBoundary>;
+};
+
 export const App: React.FC = () => {
   return (
     <PulseGridProvider>
@@ -23,16 +29,86 @@ export const App: React.FC = () => {
           <Route path="/" element={<LandingPage />} />
           <Route path="/docs" element={<DocsPage />} />
           <Route path="/console" element={<ConsoleLayout />}>
-            <Route index element={<OverviewPage />} />
-            <Route path="modules" element={<ModulesPage />} />
-            <Route path="infra" element={<InfraPage />} />
-            <Route path="traces" element={<TracesPage />} />
-            <Route path="logs" element={<LogsPage />} />
-            <Route path="uptime" element={<UptimePage />} />
-            <Route path="slo" element={<SloPage />} />
-            <Route path="alerts" element={<AlertsPage />} />
-            <Route path="integrations" element={<IntegrationsPage />} />
-            <Route path="mcp" element={<McpStudioPage />} />
+            <Route
+              index
+              element={
+                <RouteGuard>
+                  <OverviewPage />
+                </RouteGuard>
+              }
+            />
+            <Route
+              path="modules"
+              element={
+                <RouteGuard>
+                  <ModulesPage />
+                </RouteGuard>
+              }
+            />
+            <Route
+              path="infra"
+              element={
+                <RouteGuard>
+                  <InfraPage />
+                </RouteGuard>
+              }
+            />
+            <Route
+              path="traces"
+              element={
+                <RouteGuard>
+                  <TracesPage />
+                </RouteGuard>
+              }
+            />
+            <Route
+              path="logs"
+              element={
+                <RouteGuard>
+                  <LogsPage />
+                </RouteGuard>
+              }
+            />
+            <Route
+              path="uptime"
+              element={
+                <RouteGuard>
+                  <UptimePage />
+                </RouteGuard>
+              }
+            />
+            <Route
+              path="slo"
+              element={
+                <RouteGuard>
+                  <SloPage />
+                </RouteGuard>
+              }
+            />
+            <Route
+              path="alerts"
+              element={
+                <RouteGuard>
+                  <AlertsPage />
+                </RouteGuard>
+              }
+            />
+            <Route
+              path="integrations"
+              element={
+                <RouteGuard>
+                  <IntegrationsPage />
+                </RouteGuard>
+              }
+            />
+            <Route
+              path="mcp"
+              element={
+                <RouteGuard>
+                  <McpStudioPage />
+                </RouteGuard>
+              }
+            />
           </Route>
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>

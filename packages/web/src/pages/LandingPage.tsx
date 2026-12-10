@@ -26,18 +26,19 @@ import {
 import { CodeBlock } from '../components/CodeBlock';
 import { Badge } from '../components/Badge';
 import { usePulseGrid } from '../context/PulseGridContext';
+import { fmt } from '../utils/format';
 
 const DEFAULT_MODULES = [
-  { id: 'infra', name: 'Infrastructure & VMs', desc: 'Linux/Windows hosts, cgroups, disk I/O & live host telemetry', icon: Server },
-  { id: 'k8s', name: 'Kubernetes & Containers', desc: 'Cluster pods, nodes, HPA events & Docker runtime metrics', icon: Boxes },
-  { id: 'apm', name: 'Application APM & Traces', desc: 'OTLP HTTP/gRPC spans, service map & flame waterfall', icon: GitBranch },
-  { id: 'logs', name: 'Log Aggregation', desc: 'High-cardinality structured logs correlated via traceId', icon: FileText },
+  { id: 'metrics', name: 'Metrics & Host Telemetry', desc: 'RED/USE metrics, Linux host collector & Prometheus scrape engine', icon: Server },
+  { id: 'logs', name: 'Logs & Stream Explorer', desc: 'High-cardinality structured logs correlated via traceId', icon: FileText },
+  { id: 'tracing', name: 'Distributed Tracing (APM)', desc: 'OTLP HTTP/gRPC spans, service map & flame waterfall', icon: GitBranch },
   { id: 'uptime', name: 'Synthetic Uptime', desc: 'Real HTTP/TLS/DNS blackbox probes & SLA heartbeats', icon: Globe },
+  { id: 'alerts', name: 'Alerting & Causal RCA', desc: 'Threshold rules, Alertmanager webhooks & Causal RCA engine', icon: AlertTriangle },
   { id: 'slo', name: 'SLOs & Error Budgets', desc: 'Multi-window 5m/1h/6h burn rates & budget policies', icon: Activity },
-  { id: 'alerts', name: 'Alerting & Incident Ops', desc: 'Threshold rules, Alertmanager webhooks, Ack & Resolve', icon: AlertTriangle },
-  { id: 'rca', name: 'Causal AI RCA', desc: 'Automated topology + anomaly correlation & remediation', icon: Sparkles },
-  { id: 'databases', name: 'Databases & Cache', desc: 'PostgreSQL, Redis, MySQL, MongoDB & Kafka deep metrics', icon: Database },
   { id: 'mcp', name: 'AI Agent MCP Server', desc: '14 native Model Context Protocol tools for AI SRE agents', icon: Bot },
+  { id: 'ebpf', name: 'eBPF Zero-Code Profiler', desc: 'Kernel-level HTTP/gRPC/SQL capture without SDK changes', icon: Sparkles },
+  { id: 'grafana', name: 'Grafana Dashboards', desc: 'Pre-provisioned LGTM & Kubernetes operational dashboards', icon: Boxes },
+  { id: 'clickhouse', name: 'ClickHouse Cold Storage', desc: 'High-compression analytical OLAP telemetry backend', icon: Database },
 ];
 
 const COMPARISON_ROWS = [
@@ -121,15 +122,13 @@ const INTEGRATIONS_LIST = [
 ];
 
 export const LandingPage: React.FC = () => {
-  const { overview, modules, toggleModule, sseConnected } = usePulseGrid();
+  const { overview, modules, toggleModule, isModuleEnabled, sseConnected } = usePulseGrid();
   const [localToggles, setLocalToggles] = useState<Record<string, boolean>>({});
   const [busyModule, setBusyModule] = useState<string | null>(null);
 
   const isEnabled = (id: string) => {
     if (localToggles[id] !== undefined) return localToggles[id];
-    const fromApi = modules.find((m) => m.id === id);
-    if (fromApi) return fromApi.enabled;
-    if (overview?.enabledModules) return overview.enabledModules.includes(id);
+    if (modules.length > 0 || overview?.enabledModules) return isModuleEnabled(id);
     return true;
   };
 
@@ -208,8 +207,8 @@ export const LandingPage: React.FC = () => {
                 pulse
               />
               <span className="font-mono text-zinc-300 tabular-nums">
-                {overview
-                  ? `${overview.kpis.rps.toLocaleString()} req/s · ${overview.kpis.p95LatencyMs}ms p95 · ${overview.kpis.activeHosts} hosts`
+                {overview?.kpis
+                  ? `${fmt(overview.kpis.rps, 2)} req/s · ${fmt(overview.kpis.p95LatencyMs, 0)}ms p95 · ${overview.kpis.activeHosts ?? 0} hosts`
                   : 'OTLP :4101 · Console :4100 · 14 AI MCP Tools'}
               </span>
             </div>

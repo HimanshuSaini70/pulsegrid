@@ -55,7 +55,7 @@ interface DepAccumulator {
 
 export function clearSimulatorEntries(): void {
   for (const [key, res] of store.infraResources.entries()) {
-    if (!res.isLiveHost) {
+    if (!res.isLiveHost && res.labels?.source !== 'kubernetes-api') {
       store.infraResources.delete(key);
     }
   }
@@ -215,7 +215,7 @@ export function refreshOtlpServices(options?: { recordMetricPoint?: boolean }): 
 
   if (!store.demoWorkloadEnabled) {
     for (const [key, res] of store.infraResources.entries()) {
-      if (!res.isLiveHost) {
+      if (!res.isLiveHost && res.labels?.source !== 'kubernetes-api') {
         store.infraResources.delete(key);
       }
     }
