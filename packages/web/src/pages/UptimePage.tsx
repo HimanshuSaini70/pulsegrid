@@ -1,7 +1,19 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Globe, Play, Plus, RefreshCw, ShieldCheck, Trash2, X } from 'lucide-react';
+import {
+  Edit3,
+  Globe,
+  Pause,
+  Play,
+  Plus,
+  RefreshCw,
+  Search,
+  ShieldCheck,
+  Trash2,
+} from 'lucide-react';
 import { api } from '../api/client';
 import { Badge } from '../components/Badge';
+import { MonitorDetailDrawer } from '../components/uptime/MonitorDetailDrawer';
+import { UptimeMonitorModal } from '../components/uptime/UptimeMonitorModal';
 import type { UptimeCheck, UptimeMonitor, UptimeSummary } from '../types';
 import { fmt, fmtTime } from '../utils/format';
 
@@ -10,22 +22,25 @@ export const UptimePage: React.FC = () => {
   const [summary, setSummary] = useState<UptimeSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [checkingId, setCheckingId] = useState<string | null>(null);
-  const [modalOpen, setModalOpen] = useState(false);
-
-  const [newName, setNewName] = useState('');
-  const [newUrl, setNewUrl] = useState('https://httpbin.org/status/200');
-  const [newMethod, setNewMethod] = useState('GET');
-  const [newInterval, setNewInterval] = useState(30);
-  const [submitting, setSubmitting] = useState(false);
-  const [formError, setFormError] = useState<string | null>(null);
+  const [togglingId, setTogglingId] = useState<string | null>(null);
   const [pageError, setPageError] = useState<string | null>(null);
+
+  const [modalMonitor, setModalMonitor] = useState<{
+    open: boolean;
+    monitor: UptimeMonitor | null;
+  }>({ open: false, monitor: null });
+  const [drawerMonitor, setDrawerMonitor] = useState<UptimeMonitor | null>(null);
 
   const loadUptime = useCallback(async () => {
     setLoading(true);
     try {
       const data = await api.getUptime();
-      setMonitors(data.monitors ?? []);
+      const nextMonitors = data.monitors ?? [];
+      setMonitors(nextMonitors);
       setSummary(data.summary ?? null);
+      setDrawerMonitor((cur) =>
+        cur ? nextMonitors.find((m) => m.id === cur.id) ?? cur : null
+      );
       setPageError(null);
     } catch (err) {
       setPageError(err instanceof Error ? err.message : 'Failed to load uptime monitors');
@@ -35,10 +50,11 @@ export const UptimePage: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    loadUptime();
+    void loadUptime();
   }, [loadUptime]);
 
-  const handleCheckNow = async (id: string) => {
+  const handleCheckNow = async (id: string, e?: React.MouseEvent) => {
+    e?.stopPropagation();
     setCheckingId(id);
     setPageError(null);
     try {
@@ -51,34 +67,32 @@ export const UptimePage: React.FC = () => {
     }
   };
 
-  const handleDelete = async (id: string) => {
+  const handleToggle = async (mon: UptimeMonitor, e?: React.MouseEvent) => {
+    e?.stopPropagation();
+    setTogglingId(mon.id);
     setPageError(null);
     try {
-      await api.deleteUptimeMonitor(id);
+      const nextEnabled = mon.enabled === false;
+      await api.toggleUptimeMonitor(mon.id, nextEnabled);
       await loadUptime();
     } catch (err) {
-      setPageError(err instanceof Error ? err.message : 'Failed to delete monitor');
+      setPageError(err instanceof Error ? err.message : 'Failed to toggle monitor');
+    } finally {
+      setTogglingId(null);
     }
   };
 
-  const handleCreate = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setFormError(null);
-    setSubmitting(true);
+  const handleDelete = async (mon: UptimeMonitor, e?: React.MouseEvent) => {
+    e?.stopPropagation();
+    setPageError(null);
     try {
-      await api.createUptimeMonitor({
-        name: newName.trim() || newUrl,
-        url: newUrl.trim(),
-        method: newMethod,
-        intervalSec: Number(newInterval) || 30,
-      });
-      setModalOpen(false);
-      setNewName('');
+      await api.deleteUptimeMonitor(mon.id);
+      if (drawerMonitor?.id === mon.id) {
+        setDrawerMonitor(null);
+      }
       await loadUptime();
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : 'Failed to create monitor');
-    } finally {
-      setSubmitting(false);
+      setPageError(err instanceof Error ? err.message : 'Failed to delete monitor');
     }
   };
 
@@ -94,66 +108,68 @@ export const UptimePage: React.FC = () => {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="flex items-center gap-2 text-xl font-bold tracking-tight text-white">
+          <h1 className="flex items-center gap-2 text-xl font-bold tracking-tight text-pg-text">
             <Globe className="h-5 w-5 text-emerald-400" />
             <span>Synthetic Uptime &amp; Blackbox Probes</span>
           </h1>
-          <p className="mt-1 text-xs text-zinc-400">
-            Real HTTP/TLS endpoint probes with live check heartbeat history
+          <p className="mt-1 text-xs text-pg-muted">
+            Real HTTP/TLS endpoint probes with live check heartbeat history — click any monitor to
+            inspect latency trends &amp; probe logs
           </p>
         </div>
 
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={loadUptime}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-pg-surface px-3 py-1.5 text-xs font-medium text-zinc-200 hover:border-white/25"
+            onClick={() => void loadUptime()}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-pg-border-strong bg-pg-surface px-3 py-1.5 text-xs font-medium text-pg-text hover:bg-pg-hover cursor-pointer"
           >
-            <RefreshCw className="h-3.5 w-3.5" />
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
             <span>Refresh</span>
           </button>
           <button
             type="button"
-            onClick={() => setModalOpen(true)}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3.5 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-emerald-400"
+            onClick={() => setModalMonitor({ open: true, monitor: null })}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3.5 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-emerald-400 cursor-pointer"
           >
             <Plus className="h-3.5 w-3.5" />
-            <span>+ Add Real URL Monitor</span>
+            <span>+ Add Monitor</span>
           </button>
         </div>
       </div>
 
       {/* Summary Tiles */}
       {pageError && (
-        <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-2.5 text-xs text-red-300">
+        <div className="rounded-xl border border-rose-500/35 bg-rose-500/10 px-4 py-2.5 text-xs text-rose-300">
           {pageError}
         </div>
       )}
+
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <div className="rounded-xl border border-white/[0.08] bg-pg-surface p-3.5">
-          <div className="text-[11px] text-zinc-400">Total Monitors</div>
-          <div className="mt-1 font-mono text-2xl font-bold text-white tabular-nums">
+        <div className="rounded-xl border border-pg-border bg-pg-surface p-3.5">
+          <div className="text-[11px] text-pg-muted">Total Monitors</div>
+          <div className="mt-1 font-mono text-2xl font-bold text-pg-text tabular-nums">
             {summary?.total ?? monitors.length}
           </div>
         </div>
-        <div className="rounded-xl border border-white/[0.08] bg-pg-surface p-3.5">
-          <div className="text-[11px] text-zinc-400">Operational (UP)</div>
+        <div className="rounded-xl border border-pg-border bg-pg-surface p-3.5">
+          <div className="text-[11px] text-pg-muted">Operational (UP)</div>
           <div className="mt-1 font-mono text-2xl font-bold text-emerald-400 tabular-nums">
             {upCount}
           </div>
         </div>
-        <div className="rounded-xl border border-white/[0.08] bg-pg-surface p-3.5">
-          <div className="text-[11px] text-zinc-400">Down / Failing</div>
+        <div className="rounded-xl border border-pg-border bg-pg-surface p-3.5">
+          <div className="text-[11px] text-pg-muted">Down / Failing</div>
           <div
             className={`mt-1 font-mono text-2xl font-bold tabular-nums ${
-              downCount > 0 ? 'text-rose-400' : 'text-zinc-300'
+              downCount > 0 ? 'text-rose-400' : 'text-pg-text'
             }`}
           >
             {downCount}
           </div>
         </div>
-        <div className="rounded-xl border border-white/[0.08] bg-pg-surface p-3.5">
-          <div className="text-[11px] text-zinc-400">Avg Response Latency</div>
+        <div className="rounded-xl border border-pg-border bg-pg-surface p-3.5">
+          <div className="text-[11px] text-pg-muted">Avg Response Latency</div>
           <div className="mt-1 font-mono text-2xl font-bold text-cyan-300 tabular-nums">
             {fmt(avgLatency, 0)} ms
           </div>
@@ -162,10 +178,13 @@ export const UptimePage: React.FC = () => {
 
       {/* Monitor Cards */}
       {loading && monitors.length === 0 ? (
-        <div className="py-12 text-center text-xs text-zinc-500">Loading synthetic monitors...</div>
+        <div className="py-12 text-center text-xs text-pg-subtle">
+          Loading synthetic monitors...
+        </div>
       ) : (
         <div className="space-y-3.5">
           {monitors.map((mon) => {
+            const isPaused = mon.enabled === false;
             const bars: UptimeCheck[] = (
               mon.checks && mon.checks.length > 0
                 ? mon.checks
@@ -182,18 +201,30 @@ export const UptimePage: React.FC = () => {
             return (
               <div
                 key={mon.id}
-                className="rounded-xl border border-white/[0.08] bg-pg-surface p-4"
+                role="button"
+                tabIndex={0}
+                onClick={() => setDrawerMonitor(mon)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    setDrawerMonitor(mon);
+                  }
+                }}
+                className={`rounded-xl border bg-pg-surface p-4 transition hover:border-cyan-500/40 cursor-pointer ${
+                  isPaused ? 'border-pg-border opacity-80' : 'border-pg-border'
+                }`}
               >
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2.5">
-                      <Badge status={mon.status} pulse={mon.status === 'down'} />
-                      <h3 className="text-sm font-semibold text-white">{mon.name}</h3>
-                      <span className="rounded border border-white/10 bg-pg-bg px-1.5 py-0.5 font-mono text-[10px] text-zinc-400">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Badge status={mon.status} pulse={mon.status === 'down' && !isPaused} />
+                      {isPaused && <Badge status="disabled" label="PAUSED" />}
+                      <h3 className="text-sm font-semibold text-pg-text">{mon.name}</h3>
+                      <span className="rounded border border-pg-border bg-pg-bg px-1.5 py-0.5 font-mono text-[10px] text-pg-muted">
                         {mon.method} · {mon.intervalSec}s
                       </span>
                       {mon.lastStatusCode !== undefined && (
-                        <span className="rounded border border-white/10 bg-pg-bg px-1.5 py-0.5 font-mono text-[11px] text-zinc-300">
+                        <span className="rounded border border-pg-border bg-pg-bg px-1.5 py-0.5 font-mono text-[11px] text-pg-text">
                           HTTP {mon.lastStatusCode}
                         </span>
                       )}
@@ -203,33 +234,77 @@ export const UptimePage: React.FC = () => {
                           TLS {mon.sslDaysRemaining}d
                         </span>
                       )}
+                      {mon.keyword && (
+                        <span className="inline-flex items-center gap-1 rounded border border-cyan-500/25 bg-cyan-500/10 px-1.5 py-0.5 font-mono text-[10px] text-cyan-300">
+                          <Search className="h-2.5 w-2.5" />
+                          {mon.keywordMode === 'not_contains' ? 'not_contains' : 'contains'}:{' '}
+                          {mon.keyword}
+                        </span>
+                      )}
+                      {(mon.tags ?? []).map((tag) => (
+                        <span
+                          key={tag}
+                          className="rounded border border-pg-border bg-pg-bg px-1.5 py-0.5 font-mono text-[10px] text-pg-subtle"
+                        >
+                          #{tag}
+                        </span>
+                      ))}
                     </div>
-                    <div className="mt-1 truncate font-mono text-xs text-zinc-400">{mon.url}</div>
+                    <div className="mt-1 truncate font-mono text-xs text-pg-muted">{mon.url}</div>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-3">
-                    <div className="text-right font-mono text-xs tabular-nums">
-                      <div className="font-semibold text-cyan-300">{fmt(mon.avgLatencyMs, 0)} ms</div>
-                      <div className="text-[10px] text-zinc-500">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="mr-1 text-right font-mono text-xs tabular-nums">
+                      <div className="font-semibold text-cyan-300">
+                        {fmt(mon.avgLatencyMs, 0)} ms
+                      </div>
+                      <div className="text-[10px] text-pg-subtle">
                         24h: {fmt(mon.uptime24h, 2)}%
                       </div>
                     </div>
 
                     <button
                       type="button"
-                      disabled={checkingId === mon.id}
-                      onClick={() => handleCheckNow(mon.id)}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/35 bg-cyan-500/10 px-2.5 py-1.5 text-xs font-medium text-cyan-300 hover:bg-cyan-500/20 disabled:opacity-50"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setModalMonitor({ open: true, monitor: mon });
+                      }}
+                      title="Edit monitor"
+                      className="inline-flex items-center gap-1 rounded-lg border border-pg-border-strong bg-pg-bg px-2.5 py-1.5 text-xs font-medium text-pg-text hover:bg-pg-hover cursor-pointer"
                     >
-                      <Play className="h-3 w-3" />
-                      <span>{checkingId === mon.id ? 'Probing...' : 'Check Now'}</span>
+                      <Edit3 className="h-3 w-3" />
+                      <span>Edit</span>
                     </button>
 
                     <button
                       type="button"
-                      onClick={() => handleDelete(mon.id)}
+                      disabled={togglingId === mon.id}
+                      onClick={(e) => void handleToggle(mon, e)}
+                      className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium disabled:opacity-50 cursor-pointer ${
+                        isPaused
+                          ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20'
+                          : 'border-amber-500/35 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20'
+                      }`}
+                    >
+                      {isPaused ? <Play className="h-3 w-3" /> : <Pause className="h-3 w-3" />}
+                      <span>{isPaused ? 'Resume' : 'Pause'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={checkingId === mon.id}
+                      onClick={(e) => void handleCheckNow(mon.id, e)}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/35 bg-cyan-500/10 px-2.5 py-1.5 text-xs font-medium text-cyan-300 hover:bg-cyan-500/20 disabled:opacity-50 cursor-pointer"
+                    >
+                      <Play className="h-3 w-3" />
+                      <span>{checkingId === mon.id ? 'Probing...' : 'Check'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={(e) => void handleDelete(mon, e)}
                       aria-label={`Delete ${mon.name}`}
-                      className="rounded-lg border border-white/10 p-1.5 text-zinc-400 hover:border-rose-500/40 hover:bg-rose-500/10 hover:text-rose-300"
+                      className="rounded-lg border border-pg-border-strong p-1.5 text-pg-muted hover:border-rose-500/40 hover:bg-rose-500/10 hover:text-rose-300 cursor-pointer"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
@@ -245,8 +320,8 @@ export const UptimePage: React.FC = () => {
                         st === 'down'
                           ? 'bg-rose-500'
                           : st === 'degraded'
-                          ? 'bg-amber-400'
-                          : 'bg-emerald-500/85';
+                            ? 'bg-amber-400'
+                            : 'bg-emerald-500/85';
                       return (
                         <div
                           key={`${bar.timestamp}-${idx}`}
@@ -256,7 +331,7 @@ export const UptimePage: React.FC = () => {
                       );
                     })}
                   </div>
-                  <div className="mt-1 flex justify-between font-mono text-[10px] text-zinc-500">
+                  <div className="mt-1 flex justify-between font-mono text-[10px] text-pg-subtle">
                     <span>{bars.length} recent probes</span>
                     <span>Last checked: {fmtTime(mon.lastCheckedAt)}</span>
                   </div>
@@ -267,97 +342,26 @@ export const UptimePage: React.FC = () => {
         </div>
       )}
 
-      {/* Add Real URL Monitor Modal */}
-      {modalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-xs">
-          <div className="w-full max-w-md rounded-xl border border-white/15 bg-pg-surface p-5 shadow-2xl">
-            <div className="mb-4 flex items-center justify-between border-b border-white/[0.08] pb-3">
-              <h2 className="text-sm font-bold text-white">Add Real HTTP URL Monitor</h2>
-              <button
-                type="button"
-                onClick={() => setModalOpen(false)}
-                className="rounded p-1 text-zinc-400 hover:bg-white/[0.06] hover:text-white"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
+      {modalMonitor.open && (
+        <UptimeMonitorModal
+          initialMonitor={modalMonitor.monitor}
+          onClose={() => setModalMonitor({ open: false, monitor: null })}
+          onSaved={async () => {
+            await loadUptime();
+          }}
+        />
+      )}
 
-            <form onSubmit={handleCreate} className="space-y-3.5 text-xs">
-              <div>
-                <label className="mb-1 block text-zinc-400">Monitor Name</label>
-                <input
-                  type="text"
-                  required
-                  value={newName}
-                  onChange={(e) => setNewName(e.target.value)}
-                  placeholder="Production Public API"
-                  className="w-full rounded-lg border border-white/10 bg-pg-bg px-3 py-2 text-zinc-100 outline-none focus:border-emerald-500/50"
-                />
-              </div>
-
-              <div>
-                <label className="mb-1 block text-zinc-400">Target URL (Immediate Real HTTP Probe)</label>
-                <input
-                  type="url"
-                  required
-                  value={newUrl}
-                  onChange={(e) => setNewUrl(e.target.value)}
-                  placeholder="https://example.com/health"
-                  className="w-full rounded-lg border border-white/10 bg-pg-bg px-3 py-2 font-mono text-zinc-100 outline-none focus:border-emerald-500/50"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="mb-1 block text-zinc-400">HTTP Method</label>
-                  <select
-                    value={newMethod}
-                    onChange={(e) => setNewMethod(e.target.value)}
-                    className="w-full rounded-lg border border-white/10 bg-pg-bg px-2.5 py-2 font-mono text-zinc-100 outline-none"
-                  >
-                    <option value="GET">GET</option>
-                    <option value="HEAD">HEAD</option>
-                    <option value="POST">POST</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="mb-1 block text-zinc-400">Probe Interval (seconds)</label>
-                  <input
-                    type="number"
-                    min={5}
-                    max={3600}
-                    value={newInterval}
-                    onChange={(e) => setNewInterval(Number(e.target.value))}
-                    className="w-full rounded-lg border border-white/10 bg-pg-bg px-3 py-2 font-mono text-zinc-100 outline-none focus:border-emerald-500/50"
-                  />
-                </div>
-              </div>
-
-              {formError && (
-                <div className="rounded border border-rose-500/40 bg-rose-500/10 p-2 text-rose-300">
-                  {formError}
-                </div>
-              )}
-
-              <div className="flex justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setModalOpen(false)}
-                  className="rounded-lg border border-white/10 px-3 py-1.5 text-zinc-300 hover:text-white"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  className="rounded-lg bg-emerald-500 px-4 py-1.5 font-semibold text-zinc-950 hover:bg-emerald-400 disabled:opacity-50"
-                >
-                  {submitting ? 'Probing URL...' : 'Create & Run Probe'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+      {drawerMonitor && (
+        <MonitorDetailDrawer
+          monitor={drawerMonitor}
+          busy={checkingId === drawerMonitor.id || togglingId === drawerMonitor.id}
+          onClose={() => setDrawerMonitor(null)}
+          onEdit={(mon) => setModalMonitor({ open: true, monitor: mon })}
+          onToggle={(mon) => handleToggle(mon)}
+          onCheckNow={(id) => handleCheckNow(id)}
+          onDelete={(mon) => handleDelete(mon)}
+        />
       )}
     </div>
   );

@@ -18,6 +18,8 @@ import {
   queryDeliveries,
   updateChannel,
   updatePolicy,
+  updateSilence,
+  type UpdateSilenceInput,
 } from './store.js';
 import type {
   CreateChannelInput,
@@ -225,6 +227,54 @@ export function registerNotificationRoutes(app: Express): void {
       };
       const silence = createSilence(input);
       res.status(201).json({ silence });
+    } catch (err) {
+      handleRouteError(res, err);
+    }
+  });
+
+  app.put('/api/silences/:id', (req: Request, res: Response) => {
+    if (!isPlainObject(req.body)) {
+      res.status(400).json({ error: 'Request body must be a JSON object' });
+      return;
+    }
+    try {
+      const id = String(req.params.id);
+      const body = req.body;
+      if (body.match !== undefined && !isPlainObject(body.match)) {
+        throw new NotificationValidationError('match must be an object', 'match');
+      }
+      const input: UpdateSilenceInput = {
+        ...(body.name !== undefined ? { name: typeof body.name === 'string' ? body.name : '' } : {}),
+        ...(body.reason !== undefined
+          ? {
+              reason:
+                body.reason === null
+                  ? ''
+                  : typeof body.reason === 'string'
+                    ? body.reason
+                    : (body.reason as unknown as string),
+            }
+          : {}),
+        ...(isPlainObject(body.match) ? { match: body.match as UpdateSilenceInput['match'] } : {}),
+        ...(body.startsAt !== undefined
+          ? { startsAt: typeof body.startsAt === 'string' ? body.startsAt : '' }
+          : {}),
+        ...(body.endsAt !== undefined
+          ? { endsAt: typeof body.endsAt === 'string' ? body.endsAt : '' }
+          : {}),
+        ...(body.durationMinutes !== undefined
+          ? {
+              durationMinutes:
+                typeof body.durationMinutes === 'number' ? body.durationMinutes : Number.NaN,
+            }
+          : {}),
+      };
+      const silence = updateSilence(id, input);
+      if (!silence) {
+        res.status(404).json({ error: `Silence not found: ${id}` });
+        return;
+      }
+      res.json({ silence });
     } catch (err) {
       handleRouteError(res, err);
     }

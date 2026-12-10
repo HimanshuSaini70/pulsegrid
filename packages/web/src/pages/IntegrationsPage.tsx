@@ -3,6 +3,7 @@ import { Code2, Plug, Search, X } from 'lucide-react';
 import { api } from '../api/client';
 import { Badge } from '../components/Badge';
 import { CodeBlock } from '../components/CodeBlock';
+import { QuickConnectWizard } from '../components/integrations/QuickConnectWizard';
 import type { IntegrationConfig, IntegrationSnippet } from '../types';
 
 export const IntegrationsPage: React.FC = () => {
@@ -86,129 +87,147 @@ export const IntegrationsPage: React.FC = () => {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-8">
       <div>
-        <h1 className="flex items-center gap-2 text-xl font-bold tracking-tight text-white">
+        <h1 className="flex items-center gap-2 text-xl font-bold tracking-tight text-pg-text">
           <Plug className="h-5 w-5 text-cyan-400" />
-          <span>Enterprise Integrations Catalog</span>
+          <span>Integrations &amp; Quick Connect</span>
         </h1>
-        <p className="mt-1 text-xs text-zinc-400">
-          Enable collectors and view install scripts, YAML receiver configs, and verification
-          commands across 18+ targets
+        <p className="mt-1 text-xs text-pg-muted">
+          Connect any application, Kubernetes cluster, host, or database with a single copy-paste
+          command, or manage modular OpenTelemetry collectors below.
         </p>
       </div>
 
-      {/* Search + Category Pills */}
-      {error && (
-        <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-2.5 text-xs text-red-300">
-          {error}
-        </div>
-      )}
-      <div className="flex flex-col gap-3 rounded-xl border border-white/[0.08] bg-pg-surface p-3.5 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex flex-wrap gap-1.5">
-          {categories.map((cat) => (
-            <button
-              key={cat}
-              type="button"
-              onClick={() => setCategory(cat)}
-              className={`rounded-lg px-2.5 py-1 text-xs font-medium transition ${
-                category === cat
-                  ? 'border border-emerald-500/35 bg-emerald-500/15 text-emerald-300'
-                  : 'border border-transparent text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-200'
-              }`}
-            >
-              {cat}
-            </button>
-          ))}
+      {/* Zero-Friction 1-Command Quick Connect Wizard */}
+      <QuickConnectWizard />
+
+      {/* Managed Integrations & Collectors */}
+      <div className="space-y-4">
+        <div className="flex flex-col gap-1 sm:flex-row sm:items-end sm:justify-between">
+          <div>
+            <h2 className="text-base font-bold tracking-tight text-pg-text">
+              Managed Integrations &amp; Collectors
+            </h2>
+            <p className="text-xs text-pg-muted">
+              Toggle collectors on/off and inspect install scripts, YAML receiver configs, and
+              verification commands across {integrations.length || '18+'} targets
+            </p>
+          </div>
         </div>
 
-        <div className="relative w-full sm:w-64">
-          <Search className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-zinc-500" />
-          <input
-            type="text"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search integrations..."
-            className="w-full rounded-lg border border-white/10 bg-pg-bg py-1.5 pl-8 pr-3 text-xs text-zinc-200 placeholder-zinc-500 outline-none focus:border-cyan-500/50"
-          />
-        </div>
-      </div>
+        {/* Search + Category Pills */}
+        {error && (
+          <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-2.5 text-xs text-red-300">
+            {error}
+          </div>
+        )}
+        <div className="flex flex-col gap-3 rounded-xl border border-pg-border bg-pg-surface p-3.5 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex flex-wrap gap-1.5">
+            {categories.map((cat) => (
+              <button
+                key={cat}
+                type="button"
+                onClick={() => setCategory(cat)}
+                className={`rounded-lg px-2.5 py-1 text-xs font-medium transition ${
+                  category === cat
+                    ? 'border border-emerald-500/35 bg-emerald-500/15 text-emerald-300'
+                    : 'border border-transparent text-pg-muted hover:bg-pg-hover hover:text-pg-text'
+                }`}
+              >
+                {cat}
+              </button>
+            ))}
+          </div>
 
-      {/* Cards */}
-      {loading && integrations.length === 0 ? (
-        <div className="py-12 text-center text-xs text-zinc-500">Loading integrations...</div>
-      ) : (
-        <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
-          {filtered.map((item) => (
-            <div
-              key={item.id}
-              onClick={() => openSnippetModal(item)}
-              className={`flex cursor-pointer flex-col justify-between rounded-xl border p-4 transition hover:border-cyan-500/40 ${
-                item.enabled
-                  ? 'border-emerald-500/25 bg-pg-surface'
-                  : 'border-white/[0.07] bg-pg-bg'
-              }`}
-            >
-              <div>
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h3 className="text-sm font-semibold text-white">{item.name}</h3>
-                      <Badge status={item.status || (item.enabled ? 'active' : 'disabled')} />
+          <div className="relative w-full sm:w-64">
+            <Search className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-pg-subtle" />
+            <input
+              type="text"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search integrations..."
+              className="w-full rounded-lg border border-pg-border-strong bg-pg-bg py-1.5 pl-8 pr-3 text-xs text-pg-text placeholder-pg-subtle outline-none focus:border-cyan-500/50"
+            />
+          </div>
+        </div>
+
+        {/* Cards */}
+        {loading && integrations.length === 0 ? (
+          <div className="py-12 text-center text-xs text-pg-muted">Loading integrations...</div>
+        ) : (
+          <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
+            {filtered.map((item) => (
+              <div
+                key={item.id}
+                onClick={() => openSnippetModal(item)}
+                className={`flex cursor-pointer flex-col justify-between rounded-xl border p-4 transition hover:border-cyan-500/40 ${
+                  item.enabled
+                    ? 'border-emerald-500/25 bg-pg-surface'
+                    : 'border-pg-border bg-pg-bg'
+                }`}
+              >
+                <div>
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h3 className="text-sm font-semibold text-pg-text">{item.name}</h3>
+                        <Badge status={item.status || (item.enabled ? 'active' : 'disabled')} />
+                      </div>
+                      <div className="mt-0.5 font-mono text-[10px] uppercase text-pg-subtle">
+                        {item.category} · {item.metricsCount} metrics
+                      </div>
                     </div>
-                    <div className="mt-0.5 font-mono text-[10px] uppercase text-zinc-500">
-                      {item.category} · {item.metricsCount} metrics
-                    </div>
+
+                    <button
+                      type="button"
+                      disabled={busyId === item.id}
+                      onClick={(e) => handleToggle(e, item.id, item.enabled)}
+                      aria-label={`Toggle ${item.name}`}
+                      className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border transition ${
+                        item.enabled
+                          ? 'border-emerald-400/50 bg-emerald-500/30'
+                          : 'border-pg-border-strong bg-pg-elevated'
+                      }`}
+                    >
+                      <span
+                        className={`inline-block h-3.5 w-3.5 transform rounded-full transition ${
+                          item.enabled
+                            ? 'translate-x-4 bg-emerald-400'
+                            : 'translate-x-0.5 bg-zinc-400'
+                        }`}
+                      />
+                    </button>
                   </div>
 
-                  <button
-                    type="button"
-                    disabled={busyId === item.id}
-                    onClick={(e) => handleToggle(e, item.id, item.enabled)}
-                    aria-label={`Toggle ${item.name}`}
-                    className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border transition ${
-                      item.enabled
-                        ? 'border-emerald-400/50 bg-emerald-500/30'
-                        : 'border-white/15 bg-zinc-800'
-                    }`}
-                  >
-                    <span
-                      className={`inline-block h-3.5 w-3.5 transform rounded-full transition ${
-                        item.enabled
-                          ? 'translate-x-4 bg-emerald-400'
-                          : 'translate-x-0.5 bg-zinc-400'
-                      }`}
-                    />
-                  </button>
+                  <p className="mt-2.5 text-xs leading-relaxed text-pg-muted">{item.description}</p>
+
+                  {item.tags && item.tags.length > 0 && (
+                    <div className="mt-2.5 flex flex-wrap gap-1">
+                      {item.tags.slice(0, 4).map((tag) => (
+                        <span
+                          key={tag}
+                          className="rounded bg-pg-elevated px-1.5 py-0.5 font-mono text-[10px] text-pg-muted"
+                        >
+                          #{tag}
+                        </span>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
-                <p className="mt-2.5 text-xs leading-relaxed text-zinc-400">{item.description}</p>
-
-                {item.tags && item.tags.length > 0 && (
-                  <div className="mt-2.5 flex flex-wrap gap-1">
-                    {item.tags.slice(0, 4).map((tag) => (
-                      <span
-                        key={tag}
-                        className="rounded bg-white/[0.04] px-1.5 py-0.5 font-mono text-[10px] text-zinc-400"
-                      >
-                        #{tag}
-                      </span>
-                    ))}
-                  </div>
-                )}
+                <div className="mt-4 flex items-center justify-between border-t border-pg-border pt-2.5 text-[11px]">
+                  <span className="font-mono text-pg-subtle">id: {item.id}</span>
+                  <span className="inline-flex items-center gap-1 font-medium text-cyan-400">
+                    <Code2 className="h-3.5 w-3.5" />
+                    <span>Setup &amp; YAML</span>
+                  </span>
+                </div>
               </div>
-
-              <div className="mt-4 flex items-center justify-between border-t border-white/[0.06] pt-2.5 text-[11px]">
-                <span className="font-mono text-zinc-500">id: {item.id}</span>
-                <span className="inline-flex items-center gap-1 font-medium text-cyan-400">
-                  <Code2 className="h-3.5 w-3.5" />
-                  <span>Setup &amp; YAML</span>
-                </span>
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
+            ))}
+          </div>
+        )}
+      </div>
 
       {/* Integration Snippet Detail Modal */}
       {detailItem && (

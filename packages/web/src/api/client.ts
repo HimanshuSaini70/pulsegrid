@@ -1,4 +1,8 @@
 import type {
+  AiActionDecisionResponse,
+  AiActionsResponse,
+  AiSettings,
+  AiStatusResponse,
   AlertDetailResponse,
   AlertIncident,
   AlertRule,
@@ -39,6 +43,7 @@ import type {
   TraceDetailResponse,
   TraceSummary,
   UptimeMonitor,
+  UptimeMonitorPayload,
   UptimeResponse,
 } from '../types';
 
@@ -305,15 +310,29 @@ export const api = {
 
   getUptime: () => request<UptimeResponse>('/api/uptime'),
 
-  createUptimeMonitor: (payload: {
-    name: string;
-    url: string;
-    method?: string;
-    intervalSec?: number;
-  }) =>
+  getUptimeMonitor: async (id: string): Promise<UptimeMonitor> => {
+    const data = await request<UptimeMonitor | { monitor: UptimeMonitor }>(
+      `/api/uptime/${encodeURIComponent(id)}`
+    );
+    return 'monitor' in data && data.monitor ? data.monitor : (data as UptimeMonitor);
+  },
+
+  createUptimeMonitor: (payload: UptimeMonitorPayload) =>
     request<{ monitor: UptimeMonitor }>('/api/uptime', {
       method: 'POST',
       body: JSON.stringify(payload),
+    }),
+
+  updateUptimeMonitor: (id: string, payload: Partial<UptimeMonitorPayload>) =>
+    request<{ monitor: UptimeMonitor }>(`/api/uptime/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+
+  toggleUptimeMonitor: (id: string, enabled?: boolean) =>
+    request<{ monitor: UptimeMonitor }>(`/api/uptime/${encodeURIComponent(id)}/toggle`, {
+      method: 'POST',
+      body: JSON.stringify(enabled !== undefined ? { enabled } : {}),
     }),
 
   deleteUptimeMonitor: (id: string) =>
@@ -572,6 +591,21 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
+  updateSilence: (
+    id: string,
+    payload: {
+      name?: string;
+      reason?: string;
+      match?: { service?: string; severity?: string; ruleId?: string };
+      startsAt?: string;
+      endsAt?: string;
+    }
+  ) =>
+    request<{ silence: SilenceRule }>(`/api/silences/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+
   deleteSilence: (id: string) =>
     request<{ deleted?: boolean }>(`/api/silences/${encodeURIComponent(id)}`, {
       method: 'DELETE',
@@ -630,5 +664,45 @@ export const api = {
     request<McpExecuteResult>('/api/mcp/execute', {
       method: 'POST',
       body: JSON.stringify({ tool, args }),
+    }),
+
+  getAiStatus: () => request<AiStatusResponse>('/api/ai/status'),
+
+  getAiModels: async (): Promise<string[]> => {
+    const data = await request<{ models?: string[] }>('/api/ai/models');
+    return data.models ?? [];
+  },
+
+  getAiSettings: async (): Promise<AiSettings> => {
+    const data = await request<AiSettings | { settings: AiSettings }>('/api/ai/settings');
+    return 'settings' in data && data.settings ? data.settings : (data as AiSettings);
+  },
+
+  updateAiSettings: async (payload: Partial<AiSettings>): Promise<AiSettings> => {
+    const data = await request<AiSettings | { settings: AiSettings }>('/api/ai/settings', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+    return 'settings' in data && data.settings ? data.settings : (data as AiSettings);
+  },
+
+  getAiActions: async (): Promise<AiActionsResponse> => {
+    const data = await request<Partial<AiActionsResponse>>('/api/ai/actions');
+    return {
+      pending: Array.isArray(data.pending) ? data.pending : [],
+      audit: Array.isArray(data.audit) ? data.audit : [],
+    };
+  },
+
+  approveAiAction: (id: string) =>
+    request<AiActionDecisionResponse>(`/api/ai/actions/${encodeURIComponent(id)}/approve`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    }),
+
+  rejectAiAction: (id: string) =>
+    request<AiActionDecisionResponse>(`/api/ai/actions/${encodeURIComponent(id)}/reject`, {
+      method: 'POST',
+      body: JSON.stringify({}),
     }),
 };

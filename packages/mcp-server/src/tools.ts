@@ -514,6 +514,287 @@ export const TOOL_CATALOG: ToolCatalogEntry[] = [
       },
     ],
   },
+  {
+    name: 'list_dashboards',
+    title: 'List Observability Dashboards',
+    description:
+      'List all built-in and custom PulseGrid observability dashboards with their IDs, titles, tags, variable bindings, and panel counts.',
+    category: 'observability',
+    method: 'GET',
+    endpoint: '/api/dashboards',
+    readOnly: true,
+    parameters: [],
+  },
+  {
+    name: 'query_timeseries',
+    title: 'Query TSDB Timeseries Metrics',
+    description:
+      'Query PulseGrid 10s-resolution TSDB time-series metrics (service RED metrics, host CPU/memory/disk/load, Kubernetes pod/namespace/cluster metrics, log counts, uptime probes, SLO burn rates, and firing alerts) with label filtering, grouping, and aggregation.',
+    category: 'observability',
+    method: 'POST',
+    endpoint: '/api/dashboards/query',
+    readOnly: true,
+    parameters: [
+      {
+        name: 'metric',
+        type: 'string',
+        required: true,
+        description: 'Metric name from /api/dashboards/catalog (e.g., service.rps, host.cpu_percent, k8s.pod.memory_mi, logs.count)',
+      },
+      {
+        name: 'filters',
+        type: 'Record<string, string>',
+        required: false,
+        description: 'Optional label filters map (e.g., { service: "api-gateway" })',
+      },
+      {
+        name: 'range',
+        type: '5m | 15m | 1h | 3h | 6h',
+        required: false,
+        description: 'Lookback time range (default: "1h")',
+      },
+      {
+        name: 'agg',
+        type: 'avg | sum | max | min',
+        required: false,
+        description: 'Aggregation operator applied when grouping series (default: "avg")',
+      },
+      {
+        name: 'groupBy',
+        type: 'string[]',
+        required: false,
+        description: 'Optional label keys to group by (pass [] to aggregate all matching series)',
+      },
+    ],
+  },
+  {
+    name: 'create_dashboard',
+    title: 'Create Observability Dashboard',
+    description:
+      'Create a custom PulseGrid observability dashboard with panels (timeseries, area, bar, stat, gauge, table, logs, traces, text) backed by TSDB metrics (service.rps, service.error_rate, service.p95_ms, k8s.pod.memory_mi, logs.count, etc.).',
+    category: 'observability',
+    method: 'POST',
+    endpoint: '/api/dashboards',
+    readOnly: false,
+    parameters: [
+      {
+        name: 'title',
+        type: 'string',
+        required: true,
+        description: 'Dashboard title',
+      },
+      {
+        name: 'description',
+        type: 'string',
+        required: false,
+        description: 'Optional dashboard description',
+      },
+      {
+        name: 'tags',
+        type: 'string[]',
+        required: false,
+        description: 'Optional tags for categorizing the dashboard',
+      },
+      {
+        name: 'variables',
+        type: '{ service?: boolean; namespace?: boolean }',
+        required: false,
+        description: 'Optional template variable toggles',
+      },
+      {
+        name: 'panels',
+        type: 'DashboardPanel[]',
+        required: false,
+        description: 'Optional panel definitions (defaults to a 2-panel P95 latency & error rate layout when omitted)',
+      },
+    ],
+  },
+  {
+    name: 'create_alert_rule',
+    title: 'Create Alert Rule',
+    description:
+      'Create a new PulseGrid threshold or log-pattern alerting rule for a service or infrastructure metric.',
+    category: 'alerting',
+    method: 'POST',
+    endpoint: '/api/alert-rules',
+    readOnly: false,
+    parameters: [
+      {
+        name: 'name',
+        type: 'string',
+        required: true,
+        description: 'Descriptive alert rule name',
+      },
+      {
+        name: 'service',
+        type: 'string',
+        required: true,
+        description: 'Target service name (or "*" for all services)',
+      },
+      {
+        name: 'metric',
+        type: 'string',
+        required: true,
+        description: 'Metric to evaluate (e.g., error_rate, p95_latency, rps, cpu_percent, memory_percent, log_pattern_count)',
+      },
+      {
+        name: 'condition',
+        type: 'gt | gte | lt | lte | eq',
+        required: true,
+        description: 'Comparison operator',
+      },
+      {
+        name: 'threshold',
+        type: 'number',
+        required: true,
+        description: 'Numeric threshold value that triggers the alert',
+      },
+      {
+        name: 'severity',
+        type: 'critical | warning | info',
+        required: true,
+        description: 'Alert severity level',
+      },
+      {
+        name: 'windowSec',
+        type: 'number',
+        required: false,
+        description: 'Optional evaluation window in seconds',
+      },
+      {
+        name: 'forSec',
+        type: 'number',
+        required: false,
+        description: 'Optional pending duration in seconds before firing',
+      },
+      {
+        name: 'resolveAfterSec',
+        type: 'number',
+        required: false,
+        description: 'Optional cool-down duration in seconds before auto-resolving',
+      },
+      {
+        name: 'pattern',
+        type: 'string',
+        required: false,
+        description: 'Optional log search/regex pattern when metric is a log pattern rule',
+      },
+      {
+        name: 'description',
+        type: 'string',
+        required: false,
+        description: 'Optional human-readable alert runbook or description',
+      },
+    ],
+  },
+  {
+    name: 'create_uptime_monitor',
+    title: 'Create Uptime Monitor',
+    description:
+      'Create a synthetic HTTP/HTTPS uptime monitor with optional status code and keyword assertions.',
+    category: 'uptime',
+    method: 'POST',
+    endpoint: '/api/uptime',
+    readOnly: false,
+    parameters: [
+      {
+        name: 'name',
+        type: 'string',
+        required: true,
+        description: 'Display name for the uptime monitor',
+      },
+      {
+        name: 'url',
+        type: 'string',
+        required: true,
+        description: 'HTTP/HTTPS endpoint URL to probe',
+      },
+      {
+        name: 'method',
+        type: 'GET | HEAD | POST',
+        required: false,
+        description: 'HTTP method (default: GET)',
+      },
+      {
+        name: 'intervalSec',
+        type: 'number',
+        required: false,
+        description: 'Probe interval in seconds (default: 60)',
+      },
+      {
+        name: 'expectedStatus',
+        type: 'string',
+        required: false,
+        description: 'Expected HTTP status expression (e.g., "200", "2xx")',
+      },
+      {
+        name: 'keyword',
+        type: 'string',
+        required: false,
+        description: 'Optional response body keyword assertion',
+      },
+      {
+        name: 'keywordMode',
+        type: 'contains | not_contains',
+        required: false,
+        description: 'Keyword matching mode',
+      },
+      {
+        name: 'tags',
+        type: 'string[]',
+        required: false,
+        description: 'Optional categorization tags',
+      },
+    ],
+  },
+  {
+    name: 'create_slo',
+    title: 'Create Service Level Objective (SLO)',
+    description:
+      'Create an availability or latency Service Level Objective (SLO) with error budget and multi-window burn-rate tracking.',
+    category: 'slo',
+    method: 'POST',
+    endpoint: '/api/slos',
+    readOnly: false,
+    parameters: [
+      {
+        name: 'name',
+        type: 'string',
+        required: true,
+        description: 'SLO display name',
+      },
+      {
+        name: 'service',
+        type: 'string',
+        required: true,
+        description: 'Target service name',
+      },
+      {
+        name: 'type',
+        type: 'availability | latency',
+        required: true,
+        description: 'SLI type: availability or latency',
+      },
+      {
+        name: 'targetPercent',
+        type: 'number',
+        required: true,
+        description: 'Target compliance percentage strictly between 0 and 100 (e.g., 99.9)',
+      },
+      {
+        name: 'thresholdMs',
+        type: 'number',
+        required: false,
+        description: 'Latency threshold in milliseconds (required for latency SLOs)',
+      },
+      {
+        name: 'windowDays',
+        type: '7 | 28 | 30',
+        required: false,
+        description: 'Rolling compliance window in days (default: 28)',
+      },
+    ],
+  },
 ];
 
 export function getPulseGridApiUrl(): string {
@@ -1330,6 +1611,369 @@ export function registerPulseGridCapabilities(server: McpServer): void {
           },
         });
       })
+  );
+
+  // 22. list_dashboards
+  server.registerTool(
+    'list_dashboards',
+    {
+      title: 'List Observability Dashboards',
+      description:
+        'List all built-in and custom PulseGrid observability dashboards including their IDs, titles, descriptions, tags, variable flags, default time ranges, and panel counts.',
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+      },
+    },
+    async () => runApiTool(() => callPulseGridApi('/api/dashboards'))
+  );
+
+  // 23. query_timeseries
+  server.registerTool(
+    'query_timeseries',
+    {
+      title: 'Query TSDB Timeseries Metrics',
+      description:
+        'Query PulseGrid in-memory TSDB time-series metrics (e.g., service.rps, service.p95_ms, host.cpu_percent, k8s.pod.cpu_millicores, logs.count, uptime.up, slo.burn_rate_1h, alerts.firing) with optional label filters, range, groupBy, and aggregation.',
+      inputSchema: {
+        metric: z
+          .string()
+          .min(1)
+          .describe('Metric name from /api/dashboards/catalog (e.g., service.rps, host.cpu_percent, k8s.pod.memory_mi, logs.count)'),
+        filters: z
+          .record(z.string())
+          .optional()
+          .describe('Optional label filters map (e.g., { service: "api-gateway" })'),
+        range: z
+          .enum(['5m', '15m', '1h', '3h', '6h'])
+          .optional()
+          .describe('Lookback time range (defaults to "1h")'),
+        agg: z
+          .enum(['avg', 'sum', 'max', 'min'])
+          .optional()
+          .describe('Aggregation function when grouping series (defaults to "avg")'),
+        groupBy: z
+          .array(z.string())
+          .optional()
+          .describe('Optional label keys to group by (pass [] to aggregate across all matching series)'),
+      },
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+      },
+    },
+    async ({ metric, filters, range, agg, groupBy }) =>
+      runApiTool(() =>
+        callPulseGridApi('/api/dashboards/query', {
+          method: 'POST',
+          body: {
+            metric,
+            ...(filters !== undefined ? { filters } : {}),
+            ...(range !== undefined ? { range } : {}),
+            ...(agg !== undefined ? { agg } : {}),
+            ...(groupBy !== undefined ? { groupBy } : {}),
+          },
+        })
+      )
+  );
+
+  // 25. create_dashboard
+  server.registerTool(
+    'create_dashboard',
+    {
+      title: 'Create Observability Dashboard',
+      description:
+        'Create a custom PulseGrid observability dashboard via POST /api/dashboards. Valid TSDB metrics include: service.rps, service.error_rate, service.p95_ms, service.p99_ms, host.cpu_percent, host.memory_percent, k8s.pod.cpu_millicores, k8s.pod.memory_mi, logs.count, uptime.up, slo.burn_rate_1h, alerts.firing. Valid panel types: timeseries, area, bar, stat, gauge, table, logs, traces, text. Valid panel widths (w): 3, 4, 6, 8, 12; heights (h): 1, 2, 3. If panels is omitted or empty, a default 2-panel layout (service.p95_ms + service.error_rate) is created automatically.',
+      inputSchema: {
+        title: z
+          .string()
+          .min(1)
+          .max(120)
+          .describe('Dashboard title (e.g., "Checkout Service Golden Signals")'),
+        description: z
+          .string()
+          .max(400)
+          .optional()
+          .describe('Optional dashboard description'),
+        tags: z
+          .array(z.string())
+          .optional()
+          .describe('Optional list of tags (e.g., ["sre", "checkout"])'),
+        variables: z
+          .object({
+            service: z.boolean().optional(),
+            namespace: z.boolean().optional(),
+          })
+          .optional()
+          .describe('Optional template variable toggles ({ service?: boolean, namespace?: boolean })'),
+        panels: z
+          .array(
+            z.object({
+              id: z.string().optional(),
+              title: z.string().min(1),
+              type: z.enum([
+                'timeseries',
+                'area',
+                'bar',
+                'stat',
+                'gauge',
+                'table',
+                'logs',
+                'traces',
+                'text',
+              ]),
+              w: z.union([z.literal(3), z.literal(4), z.literal(6), z.literal(8), z.literal(12)]).optional(),
+              h: z.union([z.literal(1), z.literal(2), z.literal(3)]).optional(),
+              query: z
+                .object({
+                  metric: z.string().min(1),
+                  filters: z.record(z.string()).optional(),
+                  groupBy: z.array(z.string()).optional(),
+                  agg: z.enum(['avg', 'sum', 'max', 'min']).optional(),
+                })
+                .optional(),
+              logsQuery: z
+                .object({
+                  service: z.string().optional(),
+                  severity: z.string().optional(),
+                  q: z.string().optional(),
+                  limit: z.number().int().optional(),
+                })
+                .optional(),
+              tracesQuery: z
+                .object({
+                  service: z.string().optional(),
+                  minDurationMs: z.number().optional(),
+                  errorsOnly: z.boolean().optional(),
+                  limit: z.number().int().optional(),
+                })
+                .optional(),
+              unit: z.string().optional(),
+              decimals: z.number().int().optional(),
+              thresholds: z
+                .object({
+                  warn: z.number().optional(),
+                  crit: z.number().optional(),
+                })
+                .optional(),
+              text: z.string().optional(),
+            })
+          )
+          .optional()
+          .describe('Optional array of dashboard panels; defaults to P95 latency + error rate panels when omitted'),
+      },
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: false,
+      },
+    },
+    async ({ title, description, tags, variables, panels }) =>
+      runApiTool(() => {
+        const effectivePanels =
+          Array.isArray(panels) && panels.length > 0
+            ? panels.map((p, idx) => ({
+                ...p,
+                id: p.id && p.id.trim() ? p.id.trim() : `panel-${idx + 1}`,
+                w: p.w ?? 6,
+                h: p.h ?? 2,
+              }))
+            : [
+                {
+                  id: 'panel-p95-latency',
+                  title: 'P95 Latency',
+                  type: 'timeseries',
+                  w: 6,
+                  h: 2,
+                  query: {
+                    metric: 'service.p95_ms',
+                    agg: 'avg',
+                    groupBy: ['service'],
+                  },
+                  unit: 'ms',
+                },
+                {
+                  id: 'panel-error-rate',
+                  title: 'Error Rate',
+                  type: 'area',
+                  w: 6,
+                  h: 2,
+                  query: {
+                    metric: 'service.error_rate',
+                    agg: 'avg',
+                    groupBy: ['service'],
+                  },
+                  unit: '%',
+                },
+              ];
+
+        return callPulseGridApi('/api/dashboards', {
+          method: 'POST',
+          body: {
+            title,
+            ...(description !== undefined ? { description } : {}),
+            ...(tags !== undefined ? { tags } : {}),
+            ...(variables !== undefined ? { variables } : {}),
+            panels: effectivePanels,
+          },
+        });
+      })
+  );
+
+  // 26. create_alert_rule
+  server.registerTool(
+    'create_alert_rule',
+    {
+      title: 'Create Alert Rule',
+      description:
+        'Create a new PulseGrid alert rule via POST /api/alert-rules to monitor service latency, error rate, RPS, infrastructure saturation, or log patterns.',
+      inputSchema: {
+        name: z.string().min(1).describe('Alert rule name'),
+        service: z.string().min(1).describe('Target service name (or "*" for all services)'),
+        metric: z
+          .string()
+          .min(1)
+          .describe('Alert metric (e.g., error_rate, p95_latency, p99_latency, rps, cpu_percent, memory_percent, log_error_count, log_pattern_count)'),
+        condition: z.string().min(1).describe('Comparison operator (e.g., gt, gte, lt, lte, eq, >, >=, <, <=)'),
+        threshold: z.number().describe('Numeric threshold value'),
+        severity: z.enum(['critical', 'warning', 'info']).describe('Alert severity level'),
+        windowSec: z.number().int().positive().optional().describe('Evaluation window in seconds'),
+        forSec: z.number().int().min(0).optional().describe('Duration condition must hold before firing (seconds)'),
+        resolveAfterSec: z.number().int().min(0).optional().describe('Cool-down duration before auto-resolving (seconds)'),
+        pattern: z.string().optional().describe('Optional log pattern or regex for log-based rules'),
+        description: z.string().optional().describe('Optional rule description or remediation notes'),
+      },
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: false,
+      },
+    },
+    async ({
+      name,
+      service,
+      metric,
+      condition,
+      threshold,
+      severity,
+      windowSec,
+      forSec,
+      resolveAfterSec,
+      pattern,
+      description,
+    }) =>
+      runApiTool(() =>
+        callPulseGridApi('/api/alert-rules', {
+          method: 'POST',
+          body: {
+            name,
+            service,
+            metric,
+            condition,
+            threshold,
+            severity,
+            ...(windowSec !== undefined ? { windowSec } : {}),
+            ...(forSec !== undefined ? { forSec } : {}),
+            ...(resolveAfterSec !== undefined ? { resolveAfterSec } : {}),
+            ...(pattern !== undefined ? { pattern } : {}),
+            ...(description !== undefined ? { description } : {}),
+          },
+        })
+      )
+  );
+
+  // 27. create_uptime_monitor
+  server.registerTool(
+    'create_uptime_monitor',
+    {
+      title: 'Create Uptime Monitor',
+      description:
+        'Create a new synthetic HTTP/HTTPS uptime monitor via POST /api/uptime with optional expected status code and keyword validation.',
+      inputSchema: {
+        name: z.string().min(1).describe('Uptime monitor display name'),
+        url: z.string().url().describe('HTTP or HTTPS URL to monitor'),
+        method: z.string().optional().describe('HTTP method (e.g., GET, HEAD, POST; default GET)'),
+        intervalSec: z.number().int().positive().optional().describe('Check interval in seconds'),
+        expectedStatus: z.string().optional().describe('Expected HTTP status expression (e.g., "200", "2xx")'),
+        keyword: z.string().optional().describe('Optional body keyword to assert'),
+        keywordMode: z
+          .enum(['contains', 'not_contains'])
+          .optional()
+          .describe('Keyword assertion mode (contains or not_contains)'),
+        tags: z.array(z.string()).optional().describe('Optional list of tags'),
+      },
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: false,
+      },
+    },
+    async ({ name, url, method, intervalSec, expectedStatus, keyword, keywordMode, tags }) =>
+      runApiTool(() =>
+        callPulseGridApi('/api/uptime', {
+          method: 'POST',
+          body: {
+            name,
+            url,
+            ...(method !== undefined ? { method } : {}),
+            ...(intervalSec !== undefined ? { intervalSec } : {}),
+            ...(expectedStatus !== undefined ? { expectedStatus } : {}),
+            ...(keyword !== undefined ? { keyword } : {}),
+            ...(keywordMode !== undefined ? { keywordMode } : {}),
+            ...(tags !== undefined ? { tags } : {}),
+          },
+        })
+      )
+  );
+
+  // 28. create_slo
+  server.registerTool(
+    'create_slo',
+    {
+      title: 'Create Service Level Objective (SLO)',
+      description:
+        'Create a new availability or latency Service Level Objective (SLO) via POST /api/slos with rolling window error budget tracking.',
+      inputSchema: {
+        name: z.string().min(1).describe('SLO name (e.g., "API Gateway Availability")'),
+        service: z.string().min(1).describe('Target service name'),
+        type: z.enum(['availability', 'latency']).describe('SLO type: availability or latency'),
+        targetPercent: z
+          .number()
+          .gt(0)
+          .lt(100)
+          .describe('Target compliance percentage strictly between 0 and 100 (e.g., 99.9)'),
+        thresholdMs: z
+          .number()
+          .positive()
+          .optional()
+          .describe('Latency threshold in milliseconds (used when type is "latency")'),
+        windowDays: z
+          .union([z.literal(7), z.literal(28), z.literal(30)])
+          .optional()
+          .describe('Rolling SLO window in days: 7, 28, or 30 (default 28)'),
+      },
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: false,
+      },
+    },
+    async ({ name, service, type, targetPercent, thresholdMs, windowDays }) =>
+      runApiTool(() =>
+        callPulseGridApi('/api/slos', {
+          method: 'POST',
+          body: {
+            name,
+            service,
+            type,
+            targetPercent,
+            ...(thresholdMs !== undefined ? { thresholdMs } : {}),
+            ...(windowDays !== undefined ? { windowDays } : {}),
+          },
+        })
+      )
   );
 
   // Register 3 MCP Resources

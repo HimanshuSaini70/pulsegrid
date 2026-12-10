@@ -22,6 +22,17 @@ notifications:
 k8sLogs:
   enabled: true
 
+# PulseGrid AI SRE Copilot (local Ollama by default, or any OpenAI-compatible endpoint)
+ai:
+  enabled: true
+  provider: "ollama"
+  baseUrl: ""
+  model: "qwen3:4b-instruct-2507-q4_K_M"
+  mode: "plan"
+  allowWrite: false
+  existingSecret: ""
+  apiKeySecretKey: "apiKey"
+
 # Optional imagePullSecrets for private registries (e.g. private GHCR packages)
 imagePullSecrets: []
 

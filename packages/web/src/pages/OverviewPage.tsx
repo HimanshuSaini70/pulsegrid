@@ -9,6 +9,7 @@ import {
   Gauge,
   GitCommitHorizontal,
   Globe,
+  Plug,
   Server,
   Sparkles,
   Target,
@@ -177,11 +178,20 @@ export const OverviewPage: React.FC = () => {
             Real-time RED telemetry, distributed service topology, active alerts, and Causal AI RCA
           </p>
         </div>
-        {error && (
-          <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-xs text-amber-300">
-            Backend offline or starting ({error})
-          </div>
-        )}
+        <div className="flex flex-wrap items-center gap-2.5">
+          {error && (
+            <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-xs text-amber-300">
+              Backend offline or starting ({error})
+            </div>
+          )}
+          <Link
+            to="/console/integrations"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-pg-border-strong bg-pg-surface px-3 py-1.5 text-xs font-medium text-pg-text transition hover:border-emerald-500/40 hover:text-emerald-400"
+          >
+            <Plug className="h-3.5 w-3.5 text-cyan-400" />
+            <span>Connect App / Cluster</span>
+          </Link>
+        </div>
       </div>
 
       {/* Clickable KPI Strip */}

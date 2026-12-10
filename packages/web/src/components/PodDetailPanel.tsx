@@ -5,6 +5,7 @@ import {
   AlertTriangle,
   ArrowUpRight,
   CheckCircle2,
+  ChevronDown,
   Cpu,
   Download,
   ExternalLink,
@@ -15,6 +16,7 @@ import {
   Play,
   RefreshCw,
   Search,
+  Sparkles,
   Tag,
   Target,
   Terminal,
@@ -47,6 +49,7 @@ import { fmt, fmtTime, fmtUptime } from '../utils/format';
 import { Badge } from './Badge';
 import { CodeBlock } from './CodeBlock';
 import { TraceWaterfall } from './TraceWaterfall';
+import { triggerAskAi } from './ai/askAiBus';
 
 interface PodDetailPanelProps {
   namespace: string;
@@ -56,9 +59,150 @@ interface PodDetailPanelProps {
 }
 
 type LogLevelFilter = 'ALL' | 'ERROR' | 'WARN' | 'INFO' | 'DEBUG';
+type LogViewMode = 'pretty' | 'raw';
 type BottomTab = 'events' | 'alerts' | 'labels';
 
 const MAX_LOG_LINES = 2000;
+
+interface ParsedHttpMeta {
+  method?: string;
+  path?: string;
+  status?: number | string;
+  durationMs?: number | string;
+}
+
+interface NormalizedPodLogLine extends K8sPodLogLine {
+  message: string;
+  _level: 'ERROR' | 'WARN' | 'INFO' | 'DEBUG';
+  _key: string;
+  _rawLine: string;
+  _http?: ParsedHttpMeta;
+  _extraFields: Array<[string, string]>;
+  _errorStack?: string;
+}
+
+const EXCLUDED_EXTRA_KEYS = new Set([
+  'ts',
+  'timestamp',
+  'time',
+  'level',
+  'severity',
+  'msg',
+  'message',
+  'service',
+  'trace_id',
+  'traceId',
+  'span_id',
+  'spanId',
+  'id',
+  'container',
+  'method',
+  'http.method',
+  'path',
+  'http.route',
+  'http.target',
+  'url',
+  'status',
+  'statusCode',
+  'http.status_code',
+  'durationMs',
+  'latencyMs',
+  'duration_ms',
+  'error.stack',
+  'stack',
+  'stacktrace',
+  'exception.stacktrace',
+]);
+
+function tryParseJsonObject(raw: string): Record<string, unknown> | null {
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith('{') || !trimmed.endsWith('}')) return null;
+  try {
+    const parsed = JSON.parse(trimmed);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function extractStructuredMeta(obj: Record<string, unknown> | null): {
+  http?: ParsedHttpMeta;
+  extraFields: Array<[string, string]>;
+  errorStack?: string;
+} {
+  if (!obj) return { extraFields: [] };
+
+  const methodRaw = obj.method ?? obj['http.method'];
+  const pathRaw = obj.path ?? obj['http.route'] ?? obj['http.target'] ?? obj.url;
+  const statusRaw = obj.status ?? obj.statusCode ?? obj['http.status_code'];
+  const durationRaw = obj.durationMs ?? obj.latencyMs ?? obj.duration_ms;
+
+  const hasHttp =
+    methodRaw !== undefined || pathRaw !== undefined || statusRaw !== undefined;
+  const http: ParsedHttpMeta | undefined = hasHttp
+    ? {
+        method: methodRaw !== undefined ? String(methodRaw).toUpperCase() : undefined,
+        path: pathRaw !== undefined ? String(pathRaw) : undefined,
+        status:
+          statusRaw !== undefined && statusRaw !== ''
+            ? (statusRaw as number | string)
+            : undefined,
+        durationMs:
+          durationRaw !== undefined && durationRaw !== ''
+            ? (durationRaw as number | string)
+            : undefined,
+      }
+    : undefined;
+
+  let errorStack: string | undefined;
+  const errObj =
+    obj.error && typeof obj.error === 'object' && !Array.isArray(obj.error)
+      ? (obj.error as Record<string, unknown>)
+      : null;
+  if (typeof obj['error.stack'] === 'string' && obj['error.stack'].trim()) {
+    errorStack = obj['error.stack'];
+  } else if (errObj && typeof errObj.stack === 'string' && errObj.stack.trim()) {
+    errorStack = errObj.stack;
+  } else if (typeof obj['exception.stacktrace'] === 'string' && obj['exception.stacktrace'].trim()) {
+    errorStack = obj['exception.stacktrace'];
+  } else if (typeof obj.stacktrace === 'string' && obj.stacktrace.trim()) {
+    errorStack = obj.stacktrace;
+  } else if (typeof obj.stack === 'string' && obj.stack.trim()) {
+    errorStack = obj.stack;
+  }
+
+  const extraFields: Array<[string, string]> = [];
+  for (const [k, v] of Object.entries(obj)) {
+    if (EXCLUDED_EXTRA_KEYS.has(k) || v === undefined || v === null) continue;
+    if (k === 'error' && errObj) {
+      for (const [ek, ev] of Object.entries(errObj)) {
+        if (ek === 'stack' || ev === undefined || ev === null) continue;
+        extraFields.push([`error.${ek}`, typeof ev === 'string' ? ev : JSON.stringify(ev)]);
+      }
+      continue;
+    }
+    if (typeof v === 'object') {
+      extraFields.push([k, JSON.stringify(v)]);
+    } else {
+      extraFields.push([k, String(v)]);
+    }
+  }
+
+  return { http, extraFields, errorStack };
+}
+
+function getHttpStatusBadgeClass(status: number | string | undefined): string {
+  const num = Number(status);
+  if (!Number.isNaN(num)) {
+    if (num >= 500) return 'border-rose-500/40 bg-rose-500/15 text-rose-300';
+    if (num >= 400) return 'border-amber-500/40 bg-amber-500/15 text-amber-300';
+    if (num >= 300) return 'border-cyan-500/40 bg-cyan-500/15 text-cyan-300';
+    if (num >= 200) return 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300';
+  }
+  return 'border-pg-border-strong bg-pg-surface text-pg-muted';
+}
 
 function inferLevel(rawLine: string, explicit?: string): 'ERROR' | 'WARN' | 'INFO' | 'DEBUG' {
   const up = (explicit || '').toUpperCase();
@@ -81,7 +225,11 @@ function extractTraceId(message: string, explicit?: string): string | undefined 
   return m?.[1];
 }
 
-function formatStructuredJsonMessage(obj: Record<string, unknown>, fallbackText: string): string {
+function formatStructuredJsonMessage(
+  obj: Record<string, unknown>,
+  fallbackText: string,
+  includeHttpFallback = true
+): string {
   const rawMsg =
     typeof obj.msg === 'string' && obj.msg.trim()
       ? obj.msg.trim()
@@ -89,27 +237,26 @@ function formatStructuredJsonMessage(obj: Record<string, unknown>, fallbackText:
         ? obj.message.trim()
         : '';
 
-  const method = obj.method !== undefined ? String(obj.method) : '';
-  const path = obj.path !== undefined ? String(obj.path) : obj.url !== undefined ? String(obj.url) : '';
-  const status = obj.status ?? obj.statusCode;
-  const duration = obj.durationMs ?? obj.latencyMs;
-
-  const ctxParts = [
-    method,
-    path,
-    status !== undefined && status !== '' ? String(status) : '',
-    duration !== undefined && duration !== '' ? `${duration}ms` : '',
-  ].filter((part) => part.trim().length > 0);
-
   if (rawMsg) {
-    if (ctxParts.length > 0 && (!path || !rawMsg.includes(path))) {
-      return `${rawMsg} · ${ctxParts.join(' ')}`;
-    }
     return rawMsg;
   }
 
-  if (ctxParts.length > 0) {
-    return ctxParts.join(' ');
+  if (includeHttpFallback) {
+    const method = obj.method ?? obj['http.method'];
+    const path = obj.path ?? obj['http.route'] ?? obj['http.target'] ?? obj.url;
+    const status = obj.status ?? obj.statusCode ?? obj['http.status_code'];
+    const duration = obj.durationMs ?? obj.latencyMs ?? obj.duration_ms;
+
+    const ctxParts = [
+      method !== undefined ? String(method) : '',
+      path !== undefined ? String(path) : '',
+      status !== undefined && status !== '' ? String(status) : '',
+      duration !== undefined && duration !== '' ? `${duration}ms` : '',
+    ].filter((part) => part.trim().length > 0);
+
+    if (ctxParts.length > 0) {
+      return ctxParts.join(' ');
+    }
   }
 
   if (fallbackText.trim()) {
@@ -126,26 +273,30 @@ function parseRawLogText(rawText: string): {
   container?: string;
   message: string;
   traceId?: string;
+  json: Record<string, unknown> | null;
 } {
   const trimmed = rawText.trim();
-  if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
-    try {
-      const parsed = JSON.parse(trimmed) as Record<string, unknown>;
-      const msg = formatStructuredJsonMessage(parsed, trimmed);
-      const ts = String(parsed.timestamp ?? parsed.ts ?? parsed.time ?? '');
-      const lvl = inferLevel(msg, String(parsed.level ?? parsed.severity ?? ''));
-      const tid = extractTraceId(msg, parsed.traceId ? String(parsed.traceId) : undefined);
-      return {
-        id: parsed.id ? String(parsed.id) : undefined,
-        timestamp: ts,
-        level: lvl,
-        container: parsed.container ? String(parsed.container) : undefined,
-        message: msg,
-        traceId: tid,
-      };
-    } catch {
-      // fall through to plain text
-    }
+  const parsed = tryParseJsonObject(trimmed);
+  if (parsed) {
+    const msg = formatStructuredJsonMessage(parsed, trimmed, false);
+    const ts = String(parsed.timestamp ?? parsed.ts ?? parsed.time ?? '');
+    const lvl = inferLevel(msg, String(parsed.level ?? parsed.severity ?? ''));
+    const explicitTid =
+      typeof parsed.traceId === 'string'
+        ? parsed.traceId
+        : typeof parsed.trace_id === 'string'
+          ? parsed.trace_id
+          : undefined;
+    const tid = extractTraceId(msg, explicitTid);
+    return {
+      id: parsed.id ? String(parsed.id) : undefined,
+      timestamp: ts,
+      level: lvl,
+      container: parsed.container ? String(parsed.container) : undefined,
+      message: msg,
+      traceId: tid,
+      json: parsed,
+    };
   }
   const lvl = inferLevel(trimmed);
   const tid = extractTraceId(trimmed);
@@ -154,6 +305,7 @@ function parseRawLogText(rawText: string): {
     level: lvl,
     message: trimmed,
     traceId: tid,
+    json: null,
   };
 }
 
@@ -161,20 +313,27 @@ function normalizeLogItem(
   item: K8sPodLogLine | string,
   fallbackContainer: string,
   idx: number
-): K8sPodLogLine & { message: string; _level: 'ERROR' | 'WARN' | 'INFO' | 'DEBUG'; _key: string } {
+): NormalizedPodLogLine {
   if (typeof item === 'string') {
     const parsed = parseRawLogText(item);
     const ts = parsed.timestamp || new Date().toISOString();
+    const meta = extractStructuredMeta(parsed.json);
+    const displayMsg =
+      parsed.message || (meta.http ? 'HTTP request' : item);
     return {
-      id: parsed.id || `line-${ts}-${idx}-${parsed.message.slice(0, 24)}`,
+      id: parsed.id || `line-${ts}-${idx}-${displayMsg.slice(0, 24)}`,
       timestamp: ts,
       level: parsed.level,
       container: parsed.container || fallbackContainer,
-      message: parsed.message,
+      message: displayMsg,
       traceId: parsed.traceId,
       raw: item,
+      _rawLine: item,
       _level: parsed.level,
-      _key: `${ts}-${parsed.message.slice(0, 64)}-${idx}`,
+      _key: `${ts}-${displayMsg.slice(0, 64)}-${idx}`,
+      _http: meta.http,
+      _extraFields: meta.extraFields,
+      _errorStack: meta.errorStack,
     };
   }
 
@@ -184,33 +343,48 @@ function normalizeLogItem(
   let rawTraceId = item.traceId;
   let parsedContainer = item.container;
   let parsedId = item.id;
+  let jsonObj: Record<string, unknown> | null =
+    item.json && typeof item.json === 'object' ? item.json : null;
 
-  if (item.json && typeof item.json === 'object') {
-    const lineFallback =
-      typeof item.line === 'string' ? item.line : typeof item.raw === 'string' ? item.raw : '';
-    msg = formatStructuredJsonMessage(item.json, lineFallback);
+  const rawSourceLine =
+    typeof item.line === 'string' && item.line
+      ? item.line
+      : typeof item.raw === 'string' && item.raw
+        ? item.raw
+        : jsonObj
+          ? JSON.stringify(jsonObj)
+          : item.message || '';
+
+  if (jsonObj) {
+    msg = formatStructuredJsonMessage(jsonObj, rawSourceLine, false);
     if (!ts) {
-      ts = String(item.json.timestamp ?? item.json.ts ?? item.json.time ?? '');
+      ts = String(jsonObj.timestamp ?? jsonObj.ts ?? jsonObj.time ?? '');
     }
     if (!rawLevel) {
       rawLevel =
-        typeof item.json.level === 'string'
-          ? item.json.level
-          : typeof item.json.severity === 'string'
-            ? item.json.severity
+        typeof jsonObj.level === 'string'
+          ? jsonObj.level
+          : typeof jsonObj.severity === 'string'
+            ? jsonObj.severity
             : undefined;
     }
-    if (!rawTraceId && typeof item.json.traceId === 'string') {
-      rawTraceId = item.json.traceId;
+    if (!rawTraceId) {
+      rawTraceId =
+        typeof jsonObj.traceId === 'string'
+          ? jsonObj.traceId
+          : typeof jsonObj.trace_id === 'string'
+            ? jsonObj.trace_id
+            : undefined;
     }
-    if (!parsedContainer && typeof item.json.container === 'string') {
-      parsedContainer = item.json.container;
+    if (!parsedContainer && typeof jsonObj.container === 'string') {
+      parsedContainer = jsonObj.container;
     }
-    if (!parsedId && item.json.id !== undefined) {
-      parsedId = String(item.json.id);
+    if (!parsedId && jsonObj.id !== undefined) {
+      parsedId = String(jsonObj.id);
     }
   } else if (typeof item.line === 'string' && item.line.trim()) {
     const parsed = parseRawLogText(item.line);
+    jsonObj = parsed.json;
     msg = item.message && item.message.trim() ? item.message : parsed.message;
     if (!ts) ts = parsed.timestamp;
     if (!rawLevel) rawLevel = parsed.level;
@@ -221,8 +395,12 @@ function normalizeLogItem(
     msg = item.message || item.raw || '';
   }
 
+  const meta = extractStructuredMeta(jsonObj);
+  if (!msg && meta.http) {
+    msg = 'HTTP request';
+  }
   const finalTs = ts || new Date().toISOString();
-  const lvl = inferLevel(msg, rawLevel);
+  const lvl = inferLevel(`${msg} ${rawSourceLine}`, rawLevel);
   const tid = extractTraceId(msg, rawTraceId);
   return {
     ...item,
@@ -232,8 +410,12 @@ function normalizeLogItem(
     container: parsedContainer || fallbackContainer,
     message: msg,
     traceId: tid,
+    _rawLine: rawSourceLine,
     _level: lvl,
     _key: parsedId || `${finalTs}-${msg.slice(0, 48)}-${idx}`,
+    _http: meta.http,
+    _extraFields: meta.extraFields,
+    _errorStack: meta.errorStack,
   };
 }
 
@@ -281,9 +463,9 @@ export const PodDetailPanel: React.FC<PodDetailPanelProps> = ({
 
   // Live logs state
   const [selectedContainer, setSelectedContainer] = useState<string>('');
-  const [logLines, setLogLines] = useState<
-    Array<K8sPodLogLine & { message: string; _level: 'ERROR' | 'WARN' | 'INFO' | 'DEBUG'; _key: string }>
-  >([]);
+  const [logLines, setLogLines] = useState<NormalizedPodLogLine[]>([]);
+  const [logViewMode, setLogViewMode] = useState<LogViewMode>('pretty');
+  const [downloadMenuOpen, setDownloadMenuOpen] = useState(false);
   const [paused, setPaused] = useState(false);
   const [follow, setFollow] = useState(true);
   const [logSearch, setLogSearch] = useState('');
@@ -294,6 +476,7 @@ export const PodDetailPanel: React.FC<PodDetailPanelProps> = ({
   const pausedRef = useRef(paused);
   pausedRef.current = paused;
   const logContainerRef = useRef<HTMLDivElement | null>(null);
+  const downloadMenuRef = useRef<HTMLDivElement | null>(null);
 
   // Bottom tabs state
   const [bottomTab, setBottomTab] = useState<BottomTab>('events');
@@ -429,9 +612,7 @@ export const PodDetailPanel: React.FC<PodDetailPanelProps> = ({
 
     const containerName = selectedContainer || detail?.containers?.[0]?.name || 'main';
 
-    const appendLines = (
-      incoming: Array<K8sPodLogLine & { message: string; _level: 'ERROR' | 'WARN' | 'INFO' | 'DEBUG'; _key: string }>
-    ) => {
+    const appendLines = (incoming: NormalizedPodLogLine[]) => {
       if (incoming.length === 0) return;
       setLogLines((prev) => {
         const seen = new Set(prev.slice(-200).map((l) => l._key));
@@ -534,29 +715,63 @@ export const PodDetailPanel: React.FC<PodDetailPanelProps> = ({
     el.scrollTop = el.scrollHeight;
   }, [logLines, follow, paused, logSearch, levelFilter]);
 
+  useEffect(() => {
+    if (!downloadMenuOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (downloadMenuRef.current && !downloadMenuRef.current.contains(e.target as Node)) {
+        setDownloadMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, [downloadMenuOpen]);
+
   const filteredLogs = useMemo(() => {
     const qLower = logSearch.trim().toLowerCase();
     return logLines.filter((line) => {
       if (levelFilter !== 'ALL' && line._level !== levelFilter) return false;
-      if (qLower && !line.message.toLowerCase().includes(qLower)) return false;
+      if (qLower) {
+        const hay = `${line.message} ${line._rawLine}`.toLowerCase();
+        if (!hay.includes(qLower)) return false;
+      }
       return true;
     });
   }, [logLines, levelFilter, logSearch]);
 
-  const handleDownloadLogs = () => {
-    const text = filteredLogs
-      .map(
-        (l) =>
-          `${l.timestamp || ''} [${l._level}]${l.container ? ` (${l.container})` : ''} ${l.message}`
-      )
-      .join('\n');
-    const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+  const triggerDownload = (content: string, filename: string) => {
+    const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${namespace}-${podName}.log`;
+    a.download = filename;
     a.click();
     URL.revokeObjectURL(url);
+    setDownloadMenuOpen(false);
+  };
+
+  const handleDownloadRaw = () => {
+    const text = filteredLogs.map((l) => l._rawLine || l.message).join('\n');
+    triggerDownload(text, `${namespace}-${podName}.log`);
+  };
+
+  const handleDownloadPretty = () => {
+    const text = filteredLogs
+      .map((l) => {
+        const httpPart = l._http
+          ? ` [${[l._http.method, l._http.path, l._http.status, l._http.durationMs !== undefined ? `${l._http.durationMs}ms` : '']
+              .filter(Boolean)
+              .join(' ')}]`
+          : '';
+        const extraPart =
+          l._extraFields.length > 0
+            ? ` ${l._extraFields.map(([k, v]) => `${k}=${v}`).join(' ')}`
+            : '';
+        const tracePart = l.traceId ? ` trace_id=${l.traceId}` : '';
+        const base = `${l.timestamp || ''} ${l._level}${l.container ? ` (${l.container})` : ''}${httpPart} ${l.message}${extraPart}${tracePart}`;
+        return l._errorStack ? `${base}\n${l._errorStack}` : base;
+      })
+      .join('\n');
+    triggerDownload(text, `${namespace}-${podName}-pretty.txt`);
   };
 
   // Resolved metadata with graceful fallback to InfraResource
@@ -683,6 +898,24 @@ OTEL_RESOURCE_ATTRIBUTES=k8s.pod.name=${podName},k8s.namespace.name=${namespace}
             <FileText className="h-3.5 w-3.5" />
             <span>View in Logs</span>
             <ArrowUpRight className="h-3 w-3" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              triggerAskAi({
+                question: `Analyze pod ${namespace}/${podName} (service: ${serviceName}, status: ${status}, restarts: ${restarts}). Check its recent logs, traces, events, and any related alerts.`,
+                context: {
+                  page: 'infra',
+                  entity: { type: 'pod', id: `${namespace}/${podName}` },
+                },
+                autoSend: true,
+              })
+            }
+            className="inline-flex items-center gap-1.5 rounded-lg border border-violet-500/35 bg-violet-500/10 px-2.5 py-1.5 text-xs font-medium text-violet-300 transition hover:bg-violet-500/20 cursor-pointer"
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+            <span>Ask AI about this pod</span>
           </button>
 
           <button
@@ -1087,6 +1320,35 @@ OTEL_RESOURCE_ATTRIBUTES=k8s.pod.name=${podName},k8s.namespace.name=${namespace}
                 Follow: {follow ? 'ON' : 'OFF'}
               </button>
 
+              <div
+                className="inline-flex rounded border border-pg-border-strong bg-pg-surface p-0.5"
+                role="group"
+                aria-label="Log view mode"
+              >
+                <button
+                  type="button"
+                  onClick={() => setLogViewMode('pretty')}
+                  className={`rounded px-2 py-0.5 font-mono text-[10px] font-semibold transition cursor-pointer ${
+                    logViewMode === 'pretty'
+                      ? 'bg-emerald-500/15 text-emerald-300'
+                      : 'text-pg-muted hover:text-pg-text'
+                  }`}
+                >
+                  Pretty
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLogViewMode('raw')}
+                  className={`rounded px-2 py-0.5 font-mono text-[10px] font-semibold transition cursor-pointer ${
+                    logViewMode === 'raw'
+                      ? 'bg-cyan-500/15 text-cyan-300'
+                      : 'text-pg-muted hover:text-pg-text'
+                  }`}
+                >
+                  Raw
+                </button>
+              </div>
+
               <button
                 type="button"
                 onClick={() => setLogLines([])}
@@ -1097,15 +1359,36 @@ OTEL_RESOURCE_ATTRIBUTES=k8s.pod.name=${podName},k8s.namespace.name=${namespace}
                 <span>Clear</span>
               </button>
 
-              <button
-                type="button"
-                onClick={handleDownloadLogs}
-                title="Download .log"
-                className="inline-flex items-center gap-1 rounded border border-pg-border-strong bg-pg-surface px-2 py-1 text-[11px] text-pg-muted hover:text-pg-text cursor-pointer"
-              >
-                <Download className="h-3 w-3" />
-                <span>.log</span>
-              </button>
+              <div ref={downloadMenuRef} className="relative">
+                <button
+                  type="button"
+                  onClick={() => setDownloadMenuOpen((o) => !o)}
+                  title="Download pod logs"
+                  className="inline-flex items-center gap-1 rounded border border-pg-border-strong bg-pg-surface px-2 py-1 text-[11px] text-pg-muted hover:text-pg-text cursor-pointer"
+                >
+                  <Download className="h-3 w-3" />
+                  <span>Download</span>
+                  <ChevronDown className="h-3 w-3" />
+                </button>
+                {downloadMenuOpen && (
+                  <div className="absolute right-0 z-20 mt-1 w-44 rounded-lg border border-pg-border-strong bg-pg-surface p-1 shadow-xl">
+                    <button
+                      type="button"
+                      onClick={handleDownloadRaw}
+                      className="flex w-full items-center justify-between rounded px-2.5 py-1.5 text-left font-mono text-[11px] text-pg-text hover:bg-pg-hover cursor-pointer"
+                    >
+                      <span>Download Raw (.log)</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleDownloadPretty}
+                      className="flex w-full items-center justify-between rounded px-2.5 py-1.5 text-left font-mono text-[11px] text-pg-text hover:bg-pg-hover cursor-pointer"
+                    >
+                      <span>Download Pretty (.txt)</span>
+                    </button>
+                  </div>
+                )}
+              </div>
             </div>
           </div>
 
@@ -1153,34 +1436,97 @@ OTEL_RESOURCE_ATTRIBUTES=k8s.pod.name=${podName},k8s.namespace.name=${namespace}
               </div>
             ) : (
               <div className="space-y-1">
-                {filteredLogs.map((line, idx) => (
-                  <div
-                    key={`${line._key}-${idx}`}
-                    data-testid="pod-log-line"
-                    className="flex items-start gap-2 rounded px-1.5 py-0.5 hover:bg-pg-hover"
-                  >
-                    <span className="shrink-0 text-pg-subtle tabular-nums">
-                      {line.timestamp ? fmtTime(line.timestamp) : ''}
-                    </span>
-                    <span className={`shrink-0 font-semibold ${LEVEL_COLORS[line._level]}`}>
-                      {line._level}
-                    </span>
-                    <span className="min-w-0 flex-1 break-words text-pg-text">
-                      {highlightMatch(line.message, logSearch)}
-                    </span>
-                    {line.traceId && (
-                      <button
-                        type="button"
-                        onClick={() => handleOpenTrace(line.traceId!)}
-                        title="Open trace inline"
-                        className="inline-flex shrink-0 items-center gap-0.5 rounded border border-cyan-500/40 bg-cyan-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-cyan-200 hover:bg-cyan-500/25 cursor-pointer"
-                      >
-                        <span>{line.traceId.slice(0, 10)}</span>
-                        <ExternalLink className="h-2.5 w-2.5" />
-                      </button>
-                    )}
-                  </div>
-                ))}
+                {filteredLogs.map((line, idx) =>
+                  logViewMode === 'raw' ? (
+                    <div
+                      key={`${line._key}-${idx}`}
+                      data-testid="pod-log-line"
+                      className="rounded px-1.5 py-0.5 font-mono text-[11px] text-pg-text whitespace-pre-wrap break-all hover:bg-pg-hover"
+                    >
+                      {highlightMatch(line._rawLine || line.message, logSearch)}
+                    </div>
+                  ) : (
+                    <div
+                      key={`${line._key}-${idx}`}
+                      data-testid="pod-log-line"
+                      className="rounded px-1.5 py-1 hover:bg-pg-hover space-y-1"
+                    >
+                      <div className="flex flex-wrap items-start gap-2">
+                        <span className="shrink-0 text-pg-subtle tabular-nums">
+                          {line.timestamp ? fmtTime(line.timestamp) : ''}
+                        </span>
+                        <span className={`shrink-0 font-semibold ${LEVEL_COLORS[line._level]}`}>
+                          {line._level}
+                        </span>
+                        {line._http && (
+                          <span className="inline-flex shrink-0 items-center gap-1.5 rounded border border-pg-border bg-pg-bg px-1.5 py-0.5 text-[10px]">
+                            {line._http.method && (
+                              <span className="font-semibold text-pg-text">
+                                {line._http.method}
+                              </span>
+                            )}
+                            {line._http.path && (
+                              <span className="text-cyan-300">{line._http.path}</span>
+                            )}
+                            {line._http.status !== undefined && (
+                              <span
+                                className={`rounded border px-1 py-0 text-[10px] font-semibold ${getHttpStatusBadgeClass(
+                                  line._http.status
+                                )}`}
+                              >
+                                {line._http.status}
+                              </span>
+                            )}
+                            {line._http.durationMs !== undefined && (
+                              <span className="text-pg-muted tabular-nums">
+                                {line._http.durationMs}ms
+                              </span>
+                            )}
+                          </span>
+                        )}
+                        <span className="min-w-0 flex-1 break-words text-pg-text">
+                          {highlightMatch(line.message, logSearch)}
+                        </span>
+                        {line.traceId && (
+                          <button
+                            type="button"
+                            onClick={() => handleOpenTrace(line.traceId!)}
+                            title="Open trace inline"
+                            className="inline-flex shrink-0 items-center gap-0.5 rounded border border-cyan-500/40 bg-cyan-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-cyan-200 hover:bg-cyan-500/25 cursor-pointer"
+                          >
+                            <span>{line.traceId.slice(0, 10)}</span>
+                            <ExternalLink className="h-2.5 w-2.5" />
+                          </button>
+                        )}
+                      </div>
+
+                      {line._extraFields.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1.5 pl-16 text-[10px] text-pg-subtle">
+                          {line._extraFields.map(([k, v]) => (
+                            <span
+                              key={k}
+                              className="rounded border border-pg-border bg-pg-bg px-1.5 py-0.5"
+                            >
+                              <span className="text-pg-subtle">{k}=</span>
+                              <span className="text-pg-muted">{v}</span>
+                            </span>
+                          ))}
+                        </div>
+                      )}
+
+                      {line._errorStack && (
+                        <details className="pl-16 text-[10px]">
+                          <summary className="cursor-pointer font-semibold text-rose-300 hover:underline select-none">
+                            Stack trace (error.stack)
+                          </summary>
+                          <pre className="mt-1 overflow-x-auto rounded border border-rose-500/30 bg-rose-500/10 p-2 text-[10px] text-rose-200 whitespace-pre-wrap">
+                            {line._errorStack}
+                          </pre>
+                        </details>
+                      )}
+                    </div>
+                  )
+                )}
               </div>
             )}
           </div>

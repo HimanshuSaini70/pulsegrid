@@ -1,12 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import { BellOff, X } from 'lucide-react';
 import { api } from '../../api/client';
-import type { AlertRule } from '../../types';
+import type { AlertRule, SilenceRule } from '../../types';
 import { formatDateTime } from './alertUtils';
 
 interface SilenceModalProps {
   knownServices: string[];
   rules: AlertRule[];
+  initialSilence?: SilenceRule | null;
   defaultService?: string;
   defaultRuleId?: string;
   onClose: () => void;
@@ -23,17 +24,26 @@ const DURATION_PRESETS = [
 export const SilenceModal: React.FC<SilenceModalProps> = ({
   knownServices,
   rules,
+  initialSilence = null,
   defaultService = '*',
   defaultRuleId = '',
   onClose,
   onSaved,
 }) => {
-  const [name, setName] = useState('Maintenance Window');
-  const [reason, setReason] = useState('');
-  const [service, setService] = useState(defaultService);
-  const [severity, setSeverity] = useState('');
-  const [ruleId, setRuleId] = useState(defaultRuleId);
-  const [durationMinutes, setDurationMinutes] = useState(60);
+  const isEdit = Boolean(initialSilence);
+
+  const [name, setName] = useState(initialSilence?.name ?? 'Maintenance Window');
+  const [reason, setReason] = useState(initialSilence?.reason ?? '');
+  const [service, setService] = useState(initialSilence?.match?.service || defaultService);
+  const [severity, setSeverity] = useState(initialSilence?.match?.severity || '');
+  const [ruleId, setRuleId] = useState(initialSilence?.match?.ruleId || defaultRuleId);
+
+  const initialRemainingMin = initialSilence?.endsAt
+    ? Math.max(1, Math.round((new Date(initialSilence.endsAt).getTime() - Date.now()) / 60_000))
+    : 60;
+  const [durationMinutes, setDurationMinutes] = useState(initialRemainingMin);
+  const [durationTouched, setDurationTouched] = useState(false);
+
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -45,7 +55,15 @@ export const SilenceModal: React.FC<SilenceModalProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [onClose]);
 
-  const endsAtPreview = new Date(Date.now() + Math.max(1, durationMinutes) * 60_000).toISOString();
+  const endsAtPreview =
+    isEdit && !durationTouched && initialSilence?.endsAt
+      ? initialSilence.endsAt
+      : new Date(Date.now() + Math.max(1, durationMinutes) * 60_000).toISOString();
+
+  const handleSelectDuration = (mins: number) => {
+    setDurationMinutes(mins);
+    setDurationTouched(true);
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -58,20 +76,41 @@ export const SilenceModal: React.FC<SilenceModalProps> = ({
     setError(null);
     try {
       const trimmedSvc = service.trim();
-      await api.createSilence({
-        name: name.trim(),
-        reason: reason.trim() || undefined,
-        match: {
-          ...(trimmedSvc && trimmedSvc !== '*' ? { service: trimmedSvc } : {}),
-          ...(severity ? { severity } : {}),
-          ...(ruleId ? { ruleId } : {}),
-        },
-        durationMinutes: Math.max(1, Number(durationMinutes) || 60),
-      });
+      const matchPayload = {
+        ...(trimmedSvc && trimmedSvc !== '*' ? { service: trimmedSvc } : {}),
+        ...(severity ? { severity } : {}),
+        ...(ruleId ? { ruleId } : {}),
+      };
+
+      if (isEdit && initialSilence) {
+        const nextEndsAt = durationTouched
+          ? new Date(Date.now() + Math.max(1, Number(durationMinutes) || 60) * 60_000).toISOString()
+          : initialSilence.endsAt;
+        await api.updateSilence(initialSilence.id, {
+          name: name.trim(),
+          reason: reason.trim() || undefined,
+          match: matchPayload,
+          startsAt: initialSilence.startsAt,
+          endsAt: nextEndsAt,
+        });
+      } else {
+        await api.createSilence({
+          name: name.trim(),
+          reason: reason.trim() || undefined,
+          match: matchPayload,
+          durationMinutes: Math.max(1, Number(durationMinutes) || 60),
+        });
+      }
       await onSaved();
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to create silence');
+      setError(
+        err instanceof Error
+          ? err.message
+          : isEdit
+            ? 'Failed to update silence'
+            : 'Failed to create silence'
+      );
     } finally {
       setSaving(false);
     }
@@ -83,7 +122,7 @@ export const SilenceModal: React.FC<SilenceModalProps> = ({
       onClick={onClose}
       role="dialog"
       aria-modal="true"
-      aria-label="Create Silence"
+      aria-label={isEdit ? 'Edit Silence' : 'Create Silence'}
     >
       <div
         onClick={(e) => e.stopPropagation()}
@@ -92,7 +131,9 @@ export const SilenceModal: React.FC<SilenceModalProps> = ({
         <div className="flex items-center justify-between border-b border-pg-border px-5 py-4">
           <div className="flex items-center gap-2">
             <BellOff className="h-4 w-4 text-violet-400" />
-            <h2 className="text-sm font-bold text-pg-text">Create Maintenance Silence</h2>
+            <h2 className="text-sm font-bold text-pg-text">
+              {isEdit ? 'Edit Maintenance Silence' : 'Create Maintenance Silence'}
+            </h2>
           </div>
           <button
             type="button"
@@ -176,15 +217,17 @@ export const SilenceModal: React.FC<SilenceModalProps> = ({
           </div>
 
           <div className="space-y-2">
-            <label className="block text-xs font-medium text-pg-text">Duration</label>
+            <label className="block text-xs font-medium text-pg-text">
+              {isEdit ? 'Duration from Now (leave unchanged to keep current end time)' : 'Duration'}
+            </label>
             <div className="flex flex-wrap items-center gap-2">
               {DURATION_PRESETS.map((preset) => (
                 <button
                   key={preset.label}
                   type="button"
-                  onClick={() => setDurationMinutes(preset.minutes)}
+                  onClick={() => handleSelectDuration(preset.minutes)}
                   className={`rounded-lg border px-3 py-1.5 font-mono text-xs transition cursor-pointer ${
-                    durationMinutes === preset.minutes
+                    durationMinutes === preset.minutes && (!isEdit || durationTouched)
                       ? 'border-violet-500/45 bg-violet-500/15 text-violet-300 font-semibold'
                       : 'border-pg-border-strong bg-pg-bg text-pg-muted hover:text-pg-text'
                   }`}
@@ -197,7 +240,7 @@ export const SilenceModal: React.FC<SilenceModalProps> = ({
                   type="number"
                   min={1}
                   value={durationMinutes}
-                  onChange={(e) => setDurationMinutes(Number(e.target.value))}
+                  onChange={(e) => handleSelectDuration(Number(e.target.value))}
                   aria-label="Custom duration minutes"
                   className="w-20 rounded-lg border border-pg-border-strong bg-pg-bg px-2.5 py-1.5 font-mono text-xs text-pg-text outline-none"
                 />
@@ -233,7 +276,13 @@ export const SilenceModal: React.FC<SilenceModalProps> = ({
               disabled={saving}
               className="rounded-lg bg-emerald-500 px-4 py-2 text-xs font-semibold text-zinc-950 hover:bg-emerald-400 disabled:opacity-50 cursor-pointer"
             >
-              {saving ? 'Creating...' : 'Create Silence'}
+              {saving
+                ? isEdit
+                  ? 'Saving...'
+                  : 'Creating...'
+                : isEdit
+                  ? 'Save Silence'
+                  : 'Create Silence'}
             </button>
           </div>
         </form>

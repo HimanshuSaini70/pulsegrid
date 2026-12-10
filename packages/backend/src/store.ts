@@ -799,18 +799,69 @@ class TelemetryStore {
     }
   }
 
-  private createEmptyMonitor(seed: {
-    id: string;
-    name: string;
-    url: string;
-    method: string;
-    intervalSec: number;
-  }): UptimeMonitor {
+  private createEmptyMonitor(seed: PersistedConfig['uptimeMonitors'][number]): UptimeMonitor {
+    const method = (seed.method || 'GET').toUpperCase();
+    const timeoutMs =
+      typeof seed.timeoutMs === 'number' && Number.isFinite(seed.timeoutMs)
+        ? Math.min(30000, Math.max(1000, Math.round(seed.timeoutMs)))
+        : 10000;
+    const degradedThresholdMs =
+      typeof seed.degradedThresholdMs === 'number' &&
+      Number.isFinite(seed.degradedThresholdMs) &&
+      seed.degradedThresholdMs > 0
+        ? Math.round(seed.degradedThresholdMs)
+        : 1500;
+    const sslExpiryWarnDays =
+      typeof seed.sslExpiryWarnDays === 'number' &&
+      Number.isFinite(seed.sslExpiryWarnDays) &&
+      seed.sslExpiryWarnDays >= 0
+        ? Math.round(seed.sslExpiryWarnDays)
+        : 14;
+    const expectedStatus =
+      typeof seed.expectedStatus === 'string' && seed.expectedStatus.trim().length > 0
+        ? seed.expectedStatus.trim()
+        : '200-399';
+    const keyword =
+      typeof seed.keyword === 'string' && seed.keyword.length > 0
+        ? seed.keyword.slice(0, 200)
+        : undefined;
+    const keywordMode = seed.keywordMode === 'not_contains' ? 'not_contains' : 'contains';
+
+    let headers: Record<string, string> | undefined;
+    if (seed.headers && typeof seed.headers === 'object' && !Array.isArray(seed.headers)) {
+      const cleaned: Record<string, string> = {};
+      for (const [k, v] of Object.entries(seed.headers).slice(0, 10)) {
+        if (typeof v === 'string' && k.trim().length > 0) {
+          cleaned[k.trim()] = v.slice(0, 500);
+        }
+      }
+      if (Object.keys(cleaned).length > 0) {
+        headers = cleaned;
+      }
+    }
+
+    const body =
+      method === 'POST' && typeof seed.body === 'string' && seed.body.length > 0
+        ? seed.body.slice(0, 4000)
+        : undefined;
+
+    const tags = Array.isArray(seed.tags)
+      ? seed.tags
+          .filter((t): t is string => typeof t === 'string' && t.trim().length > 0)
+          .map((t) => t.trim())
+          .slice(0, 10)
+      : undefined;
+
+    const description =
+      typeof seed.description === 'string' && seed.description.trim().length > 0
+        ? seed.description.trim()
+        : undefined;
+
     return {
       id: seed.id,
       name: seed.name,
       url: seed.url,
-      method: seed.method || 'GET',
+      method,
       intervalSec: seed.intervalSec || 15,
       status: 'up',
       uptime24h: 100,
@@ -819,6 +870,20 @@ class TelemetryStore {
       sslDaysRemaining: null,
       lastCheckedAt: new Date().toISOString(),
       checks: [],
+      enabled: typeof seed.enabled === 'boolean' ? seed.enabled : true,
+      timeoutMs,
+      expectedStatus,
+      ...(keyword !== undefined ? { keyword } : {}),
+      keywordMode,
+      ...(headers !== undefined ? { headers } : {}),
+      ...(body !== undefined ? { body } : {}),
+      degradedThresholdMs,
+      followRedirects: typeof seed.followRedirects === 'boolean' ? seed.followRedirects : true,
+      sslExpiryWarnDays,
+      ...(tags && tags.length > 0 ? { tags } : {}),
+      ...(description !== undefined ? { description } : {}),
+      ...(typeof seed.createdAt === 'string' ? { createdAt: seed.createdAt } : {}),
+      ...(typeof seed.updatedAt === 'string' ? { updatedAt: seed.updatedAt } : {}),
     };
   }
 
@@ -867,6 +932,20 @@ class TelemetryStore {
         url: m.url,
         method: m.method,
         intervalSec: m.intervalSec,
+        ...(m.enabled !== undefined ? { enabled: m.enabled } : {}),
+        ...(m.timeoutMs !== undefined ? { timeoutMs: m.timeoutMs } : {}),
+        ...(m.expectedStatus !== undefined ? { expectedStatus: m.expectedStatus } : {}),
+        ...(m.keyword !== undefined ? { keyword: m.keyword } : {}),
+        ...(m.keywordMode !== undefined ? { keywordMode: m.keywordMode } : {}),
+        ...(m.headers !== undefined ? { headers: m.headers } : {}),
+        ...(m.body !== undefined ? { body: m.body } : {}),
+        ...(m.degradedThresholdMs !== undefined ? { degradedThresholdMs: m.degradedThresholdMs } : {}),
+        ...(m.followRedirects !== undefined ? { followRedirects: m.followRedirects } : {}),
+        ...(m.sslExpiryWarnDays !== undefined ? { sslExpiryWarnDays: m.sslExpiryWarnDays } : {}),
+        ...(m.tags !== undefined ? { tags: m.tags } : {}),
+        ...(m.description !== undefined ? { description: m.description } : {}),
+        ...(m.createdAt !== undefined ? { createdAt: m.createdAt } : {}),
+        ...(m.updatedAt !== undefined ? { updatedAt: m.updatedAt } : {}),
       })),
     };
   }

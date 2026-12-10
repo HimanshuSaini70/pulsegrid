@@ -9,6 +9,9 @@ integrations:
   kubernetes: true
   containerLogs: true
 
+ai:
+  baseUrl: "http://172.18.0.1:11434"
+
 controlPlane:
   enabled: true
   image:
@@ -25,7 +28,7 @@ controlPlane:
       memory: 128Mi
     limits:
       cpu: 500m
-      memory: 384Mi
+      memory: 448Mi
 
 mcpServer:
   enabled: true

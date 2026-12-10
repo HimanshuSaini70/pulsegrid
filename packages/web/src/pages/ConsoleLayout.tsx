@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Link, NavLink, Outlet } from 'react-router-dom';
+import { Link, NavLink, Outlet, useLocation } from 'react-router-dom';
 import {
   Activity,
   AlertTriangle,
@@ -11,16 +11,19 @@ import {
   Globe,
   Home,
   LayoutDashboard,
+  LayoutGrid,
   Menu,
   Plug,
   Server,
   Sliders,
+  Sparkles,
   Target,
   X,
 } from 'lucide-react';
 import { usePulseGrid } from '../context/PulseGridContext';
 import { LogoutButton } from '../components/AuthGate';
 import { ThemeToggle } from '../components/ThemeToggle';
+import { CopilotDrawer } from '../components/ai/CopilotDrawer';
 import type { ChaosType, ModuleId } from '../types';
 import { fmtTime } from '../utils/format';
 
@@ -34,6 +37,8 @@ interface NavItem {
 
 const NAV_ITEMS: NavItem[] = [
   { to: '/console', label: 'Overview', icon: LayoutDashboard, end: true },
+  { to: '/console/dashboards', label: 'Dashboards', icon: LayoutGrid },
+  { to: '/console/ai', label: 'AI Copilot', icon: Sparkles },
   { to: '/console/infra', label: 'Infrastructure', icon: Server, moduleId: 'metrics' },
   { to: '/console/traces', label: 'APM & Traces', icon: GitBranch, moduleId: 'tracing' },
   { to: '/console/logs', label: 'Logs Explorer', icon: FileText, moduleId: 'logs' },
@@ -64,9 +69,12 @@ export const ConsoleLayout: React.FC = () => {
     toggleDemoWorkload,
   } = usePulseGrid();
 
+  const location = useLocation();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [chaosBusy, setChaosBusy] = useState(false);
   const [demoBusy, setDemoBusy] = useState(false);
+  const [aiDrawerOpen, setAiDrawerOpen] = useState(false);
+  const isAiPage = location.pathname.startsWith('/console/ai');
 
   const activeChaosType = overview?.activeChaos?.type ?? 'clear';
   const demoEnabled = overview?.demoWorkloadEnabled ?? false;
@@ -326,6 +334,26 @@ export const ConsoleLayout: React.FC = () => {
           <Outlet />
         </main>
       </div>
+
+      {!isAiPage && (
+        <>
+          <button
+            type="button"
+            onClick={() => setAiDrawerOpen(true)}
+            data-testid="floating-ask-ai-btn"
+            className="fixed bottom-5 right-5 z-40 inline-flex items-center gap-2 rounded-full border border-emerald-500/40 bg-emerald-500 px-4 py-2.5 text-xs font-semibold text-zinc-950 shadow-lg transition hover:bg-emerald-400 cursor-pointer"
+          >
+            <Sparkles className="h-4 w-4" />
+            <span>Ask AI</span>
+          </button>
+
+          <CopilotDrawer
+            open={aiDrawerOpen}
+            onOpen={() => setAiDrawerOpen(true)}
+            onClose={() => setAiDrawerOpen(false)}
+          />
+        </>
+      )}
     </div>
   );
 };

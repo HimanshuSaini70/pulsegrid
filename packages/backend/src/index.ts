@@ -1,4 +1,3 @@
-import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import cors from 'cors';
@@ -12,7 +11,7 @@ import {
 } from './collector/k8sCollector.js';
 import { fetchK8sPodLogs, K8sLogsError, streamK8sPodLogs } from './collector/k8sLogs.js';
 import { ingestOtlpLogs, ingestOtlpMetrics, ingestOtlpTraces } from './collector/otlpIngest.js';
-import { ALLOWED_UPTIME_METHODS, SsrfError, validateMonitorUrl } from './collector/ssrfGuard.js';
+import { SsrfError, validateMonitorUrl } from './collector/ssrfGuard.js';
 import { probeMonitor, startUptimeRunner, stopUptimeRunner } from './collector/uptimeRunner.js';
 import {
   runSimulationTick,
@@ -31,7 +30,17 @@ import { alertEvents } from './engine/alertEvents.js';
 import { generateConfigs } from './engine/configGenerator.js';
 import { extractLogPatterns } from './engine/logPatterns.js';
 import {
+  registerDashboardRoutes,
+  startTsdbRecorder,
+  stopTsdbRecorder,
+} from './engine/dashboards/index.js';
+import {
+  ChannelNotFoundError,
+  createSilence,
+  listChannelsMasked,
+  NotificationValidationError,
   registerNotificationRoutes,
+  sendTestNotification,
   startNotificationDispatcher,
   stopNotificationDispatcher,
 } from './engine/notifications/index.js';
@@ -44,9 +53,11 @@ import {
   getConfiguredApiToken,
   isRequestAuthenticated,
 } from './middleware/auth.js';
+import { registerAiRoutes } from './routes/aiRoutes.js';
 import { registerAlertRoutes } from './routes/alertRoutes.js';
 import { registerSloRoutes } from './routes/sloRoutes.js';
-import { MAX_UPTIME_MONITORS, REPO_ROOT, store } from './store.js';
+import { maskMonitorHeaders, registerUptimeRoutes } from './routes/uptimeRoutes.js';
+import { REPO_ROOT, store } from './store.js';
 import { ChaosType, LogEntry, LogVolumeBucket, OverviewResponse } from './types.js';
 
 const PORT = Number(process.env.PORT || 4101);
@@ -689,153 +700,7 @@ app.get('/api/logs', (req: Request, res: Response) => {
 // ---------------------------------------------------------------------------
 // Synthetic Uptime Monitors
 // ---------------------------------------------------------------------------
-app.get('/api/uptime', (_req: Request, res: Response) => {
-  const monitors = store.uptimeMonitors;
-  const total = monitors.length;
-  const up = monitors.filter((m) => m.status === 'up').length;
-  const degraded = monitors.filter((m) => m.status === 'degraded').length;
-  const down = monitors.filter((m) => m.status === 'down').length;
-  const avgUptime24h =
-    total > 0
-      ? Number((monitors.reduce((acc, m) => acc + m.uptime24h, 0) / total).toFixed(2))
-      : 100;
-  const avgLatencyMs =
-    total > 0
-      ? Math.round(monitors.reduce((acc, m) => acc + m.avgLatencyMs, 0) / total)
-      : 0;
-
-  res.json({
-    monitors,
-    summary: { total, up, degraded, down, avgUptime24h, avgLatencyMs },
-  });
-});
-
-app.post('/api/uptime', async (req: Request, res: Response) => {
-  if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
-    res.status(400).json({ error: 'Request body must be a JSON object' });
-    return;
-  }
-  if (store.uptimeMonitors.length >= MAX_UPTIME_MONITORS) {
-    res.status(400).json({ error: `Uptime monitor limit reached (max ${MAX_UPTIME_MONITORS})` });
-    return;
-  }
-
-  const body = req.body as {
-    name?: unknown;
-    url?: unknown;
-    method?: unknown;
-    intervalSec?: unknown;
-  };
-  if (typeof body.name !== 'string' || body.name.trim().length === 0 || body.name.trim().length > 120) {
-    res.status(400).json({ error: 'name must be a non-empty string (max 120 chars)' });
-    return;
-  }
-  if (typeof body.url !== 'string' || body.url.trim().length === 0 || body.url.trim().length > 2048) {
-    res.status(400).json({ error: 'url must be a non-empty string (max 2048 chars)' });
-    return;
-  }
-
-  const method = body.method === undefined ? 'GET' : typeof body.method === 'string' ? body.method.trim().toUpperCase() : '';
-  if (!ALLOWED_UPTIME_METHODS.has(method)) {
-    res.status(400).json({ error: 'method must be GET, HEAD, or POST' });
-    return;
-  }
-
-  let intervalSec = 15;
-  if (body.intervalSec !== undefined) {
-    if (typeof body.intervalSec !== 'number' || !Number.isFinite(body.intervalSec) || body.intervalSec <= 0) {
-      res.status(400).json({ error: 'intervalSec must be a positive finite number' });
-      return;
-    }
-    intervalSec = Math.min(86400, Math.max(5, Math.round(body.intervalSec)));
-  }
-
-  const cleanUrl = body.url.trim();
-  try {
-    await validateMonitorUrl(cleanUrl);
-  } catch (err) {
-    if (err instanceof SsrfError) {
-      res.status(400).json({ error: err.message });
-      return;
-    }
-    res.status(400).json({ error: 'Invalid monitor URL' });
-    return;
-  }
-
-  const monitor = {
-    id: `mon-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
-    name: body.name.trim(),
-    url: cleanUrl,
-    method,
-    intervalSec,
-    status: 'up' as const,
-    uptime24h: 100,
-    avgLatencyMs: 0,
-    lastStatusCode: 0,
-    sslDaysRemaining: null,
-    lastCheckedAt: new Date().toISOString(),
-    checks: [],
-  };
-
-  // Probe before inserting into store to prevent concurrent DELETE races
-  await probeMonitor(monitor);
-
-  if (store.uptimeMonitors.length >= MAX_UPTIME_MONITORS) {
-    res.status(400).json({ error: `Uptime monitor limit reached (max ${MAX_UPTIME_MONITORS})` });
-    return;
-  }
-
-  store.uptimeMonitors.push(monitor);
-  try {
-    await store.persistStrict();
-  } catch (err) {
-    const idx = store.uptimeMonitors.findIndex((m) => m.id === monitor.id);
-    if (idx >= 0) store.uptimeMonitors.splice(idx, 1);
-    throw err;
-  }
-  runEngines();
-
-  res.status(201).json({ monitor });
-});
-
-app.delete('/api/uptime/:id', async (req: Request, res: Response) => {
-  const { id } = req.params;
-  const idx = store.uptimeMonitors.findIndex((m) => m.id === id);
-  if (idx < 0) {
-    res.status(404).json({ error: `Monitor not found: ${id}` });
-    return;
-  }
-  const [removed] = store.uptimeMonitors.splice(idx, 1);
-  try {
-    await store.persistStrict();
-  } catch (err) {
-    store.uptimeMonitors.splice(idx, 0, removed);
-    throw err;
-  }
-  res.json({ deleted: true });
-});
-
-app.post('/api/uptime/:id/check', async (req: Request, res: Response) => {
-  const { id } = req.params;
-  const monitor = store.uptimeMonitors.find((m) => m.id === id);
-  if (!monitor) {
-    res.status(404).json({ error: `Monitor not found: ${id}` });
-    return;
-  }
-  try {
-    await validateMonitorUrl(monitor.url);
-  } catch (err) {
-    if (err instanceof SsrfError) {
-      res.status(400).json({ error: err.message });
-      return;
-    }
-    res.status(400).json({ error: 'Invalid monitor URL' });
-    return;
-  }
-  await probeMonitor(monitor);
-  runEngines();
-  res.json({ monitor });
-});
+registerUptimeRoutes(app);
 
 // ---------------------------------------------------------------------------
 // SLOs & Error Budgets
@@ -847,6 +712,12 @@ registerSloRoutes(app);
 // ---------------------------------------------------------------------------
 registerAlertRoutes(app);
 registerNotificationRoutes(app);
+
+// ---------------------------------------------------------------------------
+// Custom Dashboards, TSDB & AI Copilot
+// ---------------------------------------------------------------------------
+registerDashboardRoutes(app);
+registerAiRoutes(app);
 
 // ---------------------------------------------------------------------------
 // RCA, Chaos Injection, Settings
@@ -953,6 +824,9 @@ const MCP_TOOL_CATALOG = [
   { name: 'acknowledge_or_resolve_alert', description: 'Acknowledge or resolve an active alert incident by id' },
   { name: 'run_root_cause_analysis', description: 'Run automated multi-signal Root Cause Analysis across metrics/traces/logs/infra' },
   { name: 'inject_chaos_fault', description: 'Inject or clear a chaos engineering fault scenario' },
+  { name: 'list_notification_channels', description: 'List configured notification channels with masked secrets' },
+  { name: 'send_test_notification', description: 'Dispatch a test notification through a configured channel by id' },
+  { name: 'create_silence', description: 'Create an alert silence window matching service, severity, ruleId, or labels' },
 ];
 
 app.get('/api/mcp/tools', (_req: Request, res: Response) => {
@@ -1189,11 +1063,11 @@ app.post('/api/mcp/execute', async (req: Request, res: Response) => {
             return;
           }
           await probeMonitor(target);
-          result = { monitor: target };
+          result = { monitor: maskMonitorHeaders(target) };
           break;
         }
       }
-      result = { monitors: store.uptimeMonitors };
+      result = { monitors: store.uptimeMonitors.map(maskMonitorHeaders) };
       break;
     }
     case 'get_slo_burn_rates':
@@ -1329,6 +1203,52 @@ app.post('/api/mcp/execute', async (req: Request, res: Response) => {
       result = { integrations: store.integrations };
       break;
     }
+    case 'list_notification_channels': {
+      result = { channels: listChannelsMasked() };
+      break;
+    }
+    case 'send_test_notification': {
+      const channelId = String(args.channelId || args.id || '').trim();
+      if (!channelId) {
+        res.status(400).json({ error: 'channelId is required' });
+        return;
+      }
+      try {
+        const delivery = await sendTestNotification(channelId);
+        result = { ok: delivery.status === 'sent', delivery };
+      } catch (err) {
+        if (err instanceof ChannelNotFoundError) {
+          res.status(404).json({ error: err.message });
+          return;
+        }
+        throw err;
+      }
+      break;
+    }
+    case 'create_silence': {
+      try {
+        const silence = createSilence({
+          name: typeof args.name === 'string' ? args.name : '',
+          reason: typeof args.reason === 'string' ? args.reason : undefined,
+          createdBy: typeof args.createdBy === 'string' ? args.createdBy : 'mcp',
+          match:
+            args.match && typeof args.match === 'object' && !Array.isArray(args.match)
+              ? (args.match as Record<string, unknown>)
+              : undefined,
+          startsAt: typeof args.startsAt === 'string' ? args.startsAt : undefined,
+          endsAt: typeof args.endsAt === 'string' ? args.endsAt : undefined,
+          durationMinutes: typeof args.durationMinutes === 'number' ? args.durationMinutes : 30,
+        });
+        result = { silence };
+      } catch (err) {
+        if (err instanceof NotificationValidationError) {
+          res.status(400).json({ error: err.message, ...(err.field ? { field: err.field } : {}) });
+          return;
+        }
+        throw err;
+      }
+      break;
+    }
     default: {
       res.status(404).json({
         error: `Unknown MCP tool: ${tool}`,
@@ -1439,6 +1359,7 @@ async function bootstrap(): Promise<void> {
   startUptimeRunner();
   startExternalBackendPoller();
   startNotificationDispatcher();
+  startTsdbRecorder();
 
   // Keep OTLP service aggregation and metric series synchronized every 5s
   const otlpSyncTimer = setInterval(() => {
@@ -1481,6 +1402,7 @@ async function bootstrap(): Promise<void> {
     stopUptimeRunner();
     stopExternalBackendPoller();
     stopNotificationDispatcher();
+    stopTsdbRecorder();
     stopSloRecorder();
 
     for (const client of activeSseClients) {

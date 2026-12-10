@@ -9,11 +9,13 @@ import {
   RefreshCw,
   Send,
   ShieldAlert,
+  Sparkles,
   Tag,
   UserCheck,
   X,
 } from 'lucide-react';
 import { api } from '../../api/client';
+import { triggerAskAi } from '../ai/askAiBus';
 import type { AlertDetailResponse, AlertIncident } from '../../types';
 import { fmt } from '../../utils/format';
 import { Badge } from '../Badge';
@@ -277,6 +279,24 @@ export const IncidentDetailDrawer: React.FC<IncidentDetailDrawerProps> = ({
                 >
                   <BellOff className="h-3.5 w-3.5" />
                   <span>Silence 4h</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    triggerAskAi({
+                      question: `Explain incident "${incident.name}" on service ${incident.service} (status: ${incident.status}, severity: ${incident.severity}, observed: ${incident.value}, threshold: ${incident.threshold}). What is the likely root cause and what should I check next?`,
+                      context: {
+                        page: 'alerts',
+                        entity: { type: 'incident', id: incident.id },
+                      },
+                      autoSend: true,
+                    })
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/35 bg-cyan-500/10 px-3 py-1.5 text-xs font-medium text-cyan-300 hover:bg-cyan-500/20 cursor-pointer"
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  <span>Ask AI to explain this incident</span>
                 </button>
               </div>
 

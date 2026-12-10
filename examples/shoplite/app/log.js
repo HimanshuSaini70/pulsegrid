@@ -1,7 +1,10 @@
 'use strict';
 
+const { AsyncLocalStorage } = require('node:async_hooks');
 const { context, trace, isSpanContextValid } = require('@opentelemetry/api');
 const { logs, SeverityNumber } = require('@opentelemetry/api-logs');
+
+const requestContext = new AsyncLocalStorage();
 
 const SEVERITY_MAP = {
   debug: { number: SeverityNumber.DEBUG, text: 'DEBUG', priority: 10 },
@@ -39,6 +42,14 @@ function sanitizeAttrs(attrs) {
   return out;
 }
 
+function runWithRequestContext(store, fn) {
+  return requestContext.run(store, fn);
+}
+
+function getRequestContext() {
+  return requestContext.getStore() || null;
+}
+
 /**
  * Emit a structured JSON log line to stdout and forward it via the
  * global OpenTelemetry LoggerProvider with the active span context.
@@ -51,7 +62,12 @@ function log(level, msg, attrs = {}, options = {}) {
     return false;
   }
 
-  const cleanAttrs = sanitizeAttrs(attrs);
+  const reqCtx = requestContext.getStore();
+  const mergedAttrs =
+    reqCtx && reqCtx.requestId && attrs && attrs.request_id === undefined
+      ? { request_id: reqCtx.requestId, ...attrs }
+      : attrs;
+  const cleanAttrs = sanitizeAttrs(mergedAttrs);
   const activeCtx = context.active();
   const spanCtx = trace.getSpan(activeCtx)?.spanContext();
   const hasValidSpan =
@@ -95,4 +111,10 @@ function log(level, msg, attrs = {}, options = {}) {
   return true;
 }
 
-module.exports = { log, isLevelEnabled, configuredLevel };
+module.exports = {
+  log,
+  isLevelEnabled,
+  configuredLevel,
+  runWithRequestContext,
+  getRequestContext,
+};

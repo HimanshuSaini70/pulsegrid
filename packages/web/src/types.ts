@@ -224,6 +224,7 @@ export interface UptimeCheck {
   latencyMs: number;
   statusCode: number;
   error?: string;
+  keywordMatched?: boolean;
 }
 
 export interface UptimeMonitor {
@@ -239,6 +240,37 @@ export interface UptimeMonitor {
   sslDaysRemaining: number | null;
   lastCheckedAt: string;
   checks: UptimeCheck[];
+  enabled?: boolean;
+  timeoutMs?: number;
+  expectedStatus?: string;
+  keyword?: string;
+  keywordMode?: 'contains' | 'not_contains';
+  headers?: Record<string, string>;
+  body?: string;
+  degradedThresholdMs?: number;
+  followRedirects?: boolean;
+  sslExpiryWarnDays?: number;
+  tags?: string[];
+  description?: string;
+}
+
+export interface UptimeMonitorPayload {
+  name: string;
+  url: string;
+  method?: string;
+  intervalSec?: number;
+  enabled?: boolean;
+  timeoutMs?: number;
+  expectedStatus?: string;
+  keyword?: string;
+  keywordMode?: 'contains' | 'not_contains';
+  headers?: Record<string, string>;
+  body?: string;
+  degradedThresholdMs?: number;
+  followRedirects?: boolean;
+  sslExpiryWarnDays?: number;
+  tags?: string[];
+  description?: string;
 }
 
 export interface UptimeSummary {
@@ -762,4 +794,101 @@ export interface LogPattern {
   services: string[];
   sampleMessage?: string;
   lastSeen?: string;
+}
+
+export type AiProvider = 'ollama' | 'openai' | 'none';
+export type AiMode = 'readonly' | 'plan' | 'action';
+export type AiActionScope =
+  | 'dashboards:write'
+  | 'alerts:write'
+  | 'silences:write'
+  | 'uptime:write'
+  | 'slos:write'
+  | 'modules:write';
+export type AiActionRisk = 'low' | 'medium' | 'high';
+export type AiActionStatus = 'pending' | 'executed' | 'rejected' | 'blocked' | 'failed';
+
+export interface AiStatusResponse {
+  provider: AiProvider | string;
+  model: string;
+  baseUrl: string;
+  reachable: boolean;
+  mcpConnected: boolean;
+  toolsCount: number;
+  readOnly: boolean;
+  mode?: AiMode;
+  scopes?: AiActionScope[];
+  maxActionsPerTurn?: number;
+  pendingActionsCount?: number;
+}
+
+export interface AiSettings {
+  provider: AiProvider;
+  baseUrl: string;
+  model: string;
+  apiKey?: string;
+  hasApiKey?: boolean;
+  allowWrite?: boolean;
+  mode?: AiMode;
+  scopes?: AiActionScope[];
+  maxActionsPerTurn?: number;
+  timeoutMs?: number;
+  mcpUrl?: string;
+}
+
+export interface AiActionProposal {
+  id: string;
+  toolName: string;
+  label?: string;
+  title?: string;
+  description?: string;
+  scope: AiActionScope | string;
+  risk?: AiActionRisk;
+  args?: Record<string, unknown> | unknown;
+  status: AiActionStatus;
+  mode?: AiMode;
+  reason?: string;
+  error?: string;
+  output?: string;
+  resourceLink?: string;
+  createdAt: string;
+  decidedAt?: string;
+  executedAt?: string;
+}
+
+export interface AiActionsResponse {
+  pending: AiActionProposal[];
+  audit: AiActionProposal[];
+}
+
+export interface AiActionDecisionResponse {
+  ok: boolean;
+  action: AiActionProposal;
+  output?: string;
+  resourceLink?: string;
+  error?: string;
+}
+
+export interface AiChatMessage {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+export interface AiChatEntityContext {
+  type: 'pod' | 'incident' | 'service' | 'trace' | 'monitor';
+  id: string;
+}
+
+export interface AiChatContext {
+  page?: string;
+  entity?: AiChatEntityContext;
+}
+
+export interface AiToolStep {
+  id: string;
+  toolName: string;
+  args?: unknown;
+  status: 'running' | 'ok' | 'error';
+  preview?: string;
+  durationMs?: number;
 }

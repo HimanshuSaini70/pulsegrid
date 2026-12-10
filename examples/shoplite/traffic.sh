@@ -186,12 +186,14 @@ send_req() {
   local method="$1"
   local path="$2"
   local body="${3:-}"
+  local req_id="req-$(date +%s)-${RANDOM}"
+  local ua="ShopLite-TrafficGen/1.0"
   local code
 
   if [[ -n "${body}" ]]; then
-    code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 -X "${method}" -H "Content-Type: application/json" -d "${body}" "${BASE_URL}${path}" || echo "000")"
+    code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 -X "${method}" -H "Content-Type: application/json" -H "User-Agent: ${ua}" -H "X-Request-Id: ${req_id}" -d "${body}" "${BASE_URL}${path}" || echo "000")"
   else
-    code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 -X "${method}" "${BASE_URL}${path}" || echo "000")"
+    code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 -X "${method}" -H "User-Agent: ${ua}" -H "X-Request-Id: ${req_id}" "${BASE_URL}${path}" || echo "000")"
   fi
   printf '%s\n' "${code}" >> "${CODES_FILE}"
 }

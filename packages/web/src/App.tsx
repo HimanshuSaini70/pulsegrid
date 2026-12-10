@@ -17,6 +17,8 @@ import { SloPage } from './pages/SloPage';
 import { AlertsPage } from './pages/AlertsPage';
 import { IntegrationsPage } from './pages/IntegrationsPage';
 import { McpStudioPage } from './pages/McpStudioPage';
+import DashboardsPage from './pages/DashboardsPage';
+import AiCopilotPage from './pages/AiCopilotPage';
 
 const RouteGuard: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const location = useLocation();
@@ -38,6 +40,30 @@ export const App: React.FC = () => {
                   element={
                     <RouteGuard>
                       <OverviewPage />
+                    </RouteGuard>
+                  }
+                />
+                <Route
+                  path="dashboards"
+                  element={
+                    <RouteGuard>
+                      <DashboardsPage />
+                    </RouteGuard>
+                  }
+                />
+                <Route
+                  path="dashboards/:id"
+                  element={
+                    <RouteGuard>
+                      <DashboardsPage />
+                    </RouteGuard>
+                  }
+                />
+                <Route
+                  path="ai"
+                  element={
+                    <RouteGuard>
+                      <AiCopilotPage />
                     </RouteGuard>
                   }
                 />

@@ -41,6 +41,13 @@ function routeToFilename(route) {
   if (route === '/') return applyThemeSuffix('00-landing.png');
   if (route === '/console/alerts?tab=channels') return applyThemeSuffix('alerts-channels.png');
   if (route === '/console/logs') return applyThemeSuffix('logs-explorer.png');
+  if (route === '/console/dashboards') return applyThemeSuffix('dashboards-list.png');
+  if (route === '/console/dashboards/builtin-service-overview') {
+    return applyThemeSuffix('dashboard-service-overview.png');
+  }
+  if (route === '/console/dashboards/builtin-k8s-cluster') {
+    return applyThemeSuffix('dashboard-k8s-cluster.png');
+  }
   const clean = route
     .replace(/^\//, '')
     .replace(/[?=&#/]+/g, '-')
@@ -68,6 +75,10 @@ async function main() {
     '/',
     '/docs',
     '/console',
+    '/console/dashboards',
+    '/console/dashboards/builtin-service-overview',
+    '/console/dashboards/builtin-k8s-cluster',
+    '/console/ai',
     '/console/modules',
     '/console/infra',
     '/console/infra?tab=k8s',
@@ -158,6 +169,7 @@ async function main() {
           selectCount: document.querySelectorAll('select').length,
           hasAlertsHeading: (document.body?.innerText || '').includes('Alerting'),
           hasLogsHeading: (document.body?.innerText || '').includes('Structured Logs Explorer'),
+          hasQuickConnectWizard: Boolean(document.querySelector('[data-testid="quick-connect-wizard"]')),
         }));
         textLen = evalRes.bodyText.length;
         actualTheme = evalRes.theme;
@@ -167,6 +179,9 @@ async function main() {
         }
         if (route.startsWith('/console/alerts') && !evalRes.hasAlertsHeading) {
           navError = 'Alerts page heading missing';
+        }
+        if (route === '/console/integrations' && !evalRes.hasQuickConnectWizard) {
+          navError = 'Quick Connect Wizard not rendered on /console/integrations';
         }
 
         await page.screenshot({ path: screenshotPath, fullPage: true });

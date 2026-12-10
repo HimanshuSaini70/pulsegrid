@@ -286,15 +286,38 @@ PulseGrid includes a stateful alerting engine and multi-provider notification di
 
 ## Structured Application & Container Logs
 
-- **ShopLite Demo App Telemetry:** `shoplite-api` and `shoplite-orders` emit structured JSON stdout logs and OTLP logs (with automatic W3C `trace_id` / `span_id` correlation, access logs, business events, periodic DB/cache stats, and server-side stacktraces).
+- **ShopLite Demo App Telemetry:** `shoplite-api` and `shoplite-orders` emit human-readable structured JSON stdout + OTLP logs (`GET /api/products/3 200 1.22ms`, `Order #1014 created (...)`, `Cache hit/miss`, `DB query ...`, `request_id`, `http.route`, W3C `trace_id`/`span_id`, and server-side stacktraces only). `kind` runs with `LOG_LEVEL=debug`.
+- **Pretty & Raw Live Pod Terminal:** Click any pod in **Infrastructure → Kubernetes → Pods** to toggle **Pretty / Raw** container logs (with HTTP method/status/duration badges, compact `key=value` fields, expandable stacktraces, and **Download Raw (.log)** / **Download Pretty (.txt)**).
 - **Synthetic Log Bursts:** Trigger realistic log bursts via the **ShopLite Traffic Lab** UI (`Generate log burst ×100 (mixed)`, `Error log burst ×50`), `POST /api/admin/generate-logs`, or `./examples/shoplite/traffic.sh --mode logs`.
 - **Uninstrumented Container Logs:** The `otel-collector` Helm DaemonSet tails `/var/log/pods` via `filelog` (`containerLogs.includeNamespaces` + `containerLogs.excludePodGlobs` to avoid double-collecting OTLP-instrumented apps), bringing `shoplite-web` (nginx), `postgres`, `redis`, and control-plane pod logs directly into **Logs Explorer** with `CONTAINER` / `OTLP` source badges.
+
+## Grafana-Style Prebuilt & Custom Dashboards
+
+- **Built-In In-Memory TSDB:** Samples 24 metrics across services, hosts, Kubernetes namespaces/pods, logs, uptime, SLOs, and alerts every `10s` (`6h` retention in `Float64Array` ring buffers, auto-downsampled `10s`/`30s`/`60s`/`120s`, `POST /api/dashboards/query`).
+- **7 Prebuilt Dashboards:** Service Overview (RED), Kubernetes Cluster, Kubernetes Workloads (`$namespace`), Host Overview, Logs & Errors, Uptime & SLOs, and Active Alerts. Duplicate any built-in dashboard to customize it.
+- **Simple Custom Builder & JSON Import/Export:** 12-column responsive CSS grid with 9 panel types (`timeseries`, `area`, `bar`, `stat`, `gauge`, `table`, `logs`, `traces`, `text`), live preview editor, `$service`/`$namespace` template variables, and one-click JSON import/export.
+
+## Editable Uptime Monitoring & Advanced Checks
+
+- Create, **edit** (`PUT /api/uptime/:id`), **pause/resume** (`POST /api/uptime/:id/toggle`), and inspect check history/latency charts in the monitor detail drawer.
+- Advanced checks (collapsed by default for simplicity): `expectedStatus` ranges/lists (`200`, `200-299`, `200,201`), response `keyword` (`contains` / `not_contains`, 1 MB body cap), custom headers (sensitive auth/token headers masked on GET & preserved on masked PUT), POST `body`, `timeoutMs`, `degradedThresholdMs`, `followRedirects`, `sslExpiryWarnDays`, and `tags`.
+- Maintenance silences also support in-place editing (`PUT /api/silences/:id`) and **Extend +1h**.
+
+## Built-In AI SRE Copilot (Read-Only, Plan & Action Modes over MCP)
+
+- **Answers & Actions Grounded in Live Telemetry:** Chat via `/console/ai` or the floating **"Ask AI"** drawer (with contextual links from Incidents & Pods). The Copilot connects directly to the PulseGrid MCP server over **Streamable HTTP** (`@modelcontextprotocol/sdk`), calls live tools, and streams SSE responses with collapsible tool-call chips.
+- **3 Operating Modes with Scoped Permissions & Guardrails:**
+  - **Read-Only (`readonly`):** Only tools annotated `readOnlyHint: true` can run.
+  - **Plan (`plan`, default):** AI can propose actions (`create_dashboard`, `create_alert_rule`, `create_silence`, `create_uptime_monitor`, `create_slo`, `triage_alert`) as inline **Action Plan Cards** with **Approve & Execute** / **Reject** buttons before anything executes.
+  - **Action (`action`):** Scoped auto-execution restricted strictly to enabled permission scopes (`dashboards:write`, `alerts:write`, `silences:write`, `uptime:write`, `slos:write`, `modules:write`), capped by `maxActionsPerTurn` (`1..5`), with a hard denylist blocking destructive deletes/chaos injection and a persistent `0600` **AI Action Audit Log** (`/api/ai/actions`).
+- **Pluggable Free Local & Cloud Providers:** Defaults to free local **Ollama** (`qwen3:4b-instruct-2507-q4_K_M` at `http://localhost:11434`), and supports any **OpenAI-compatible** endpoint (including Gemini's OpenAI endpoint `https://generativelanguage.googleapis.com/v1beta/openai` with `gemini-flash-latest` and `thought_signature` preservation, OpenAI, Groq, OpenRouter, vLLM, LM Studio) or **`none`** (deterministic data-only summaries).
+- **1-Command Quick Connect Onboarding:** Open `/console/integrations` to pick your stack (Node.js, Python, Go, Java, Kubernetes `kind`/`GKE`/`EKS`/`AKS`, Docker/VM, Postgres/Redis), copy a single pre-filled command pointing at your live OTLP endpoint, and click **Verify Telemetry**.
 
 ---
 
 ## AI-Agent MCP Integration
 
-PulseGrid's MCP server (`packages/mcp-server`) exposes **22** observability, Kubernetes (`get_kubernetes_overview`), trace, log, SLO, alert, notification (`list_notification_channels`, `send_test_notification`, `create_silence`), and root-cause analysis (RCA) tools over both **Streamable HTTP** (`http://localhost:4102/mcp`) and **stdio**.
+PulseGrid's MCP server (`packages/mcp-server`) exposes **28** observability, Kubernetes (`get_kubernetes_overview`), trace, log, SLO, alert, notification (`list_notification_channels`, `send_test_notification`, `create_silence`), dashboard (`list_dashboards`, `query_timeseries`, `create_dashboard`), action (`create_alert_rule`, `create_uptime_monitor`, `create_slo`), and root-cause analysis (RCA) tools over both **Streamable HTTP** (`http://localhost:4102/mcp`) and **stdio**.
 
 Run `node cli/pulsegrid.mjs mcp-config` to print ready-to-paste configurations for:
 

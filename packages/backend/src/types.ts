@@ -311,6 +311,20 @@ export interface UptimeMonitor {
   sslDaysRemaining: number | null;
   lastCheckedAt: string;
   checks: UptimeCheck[];
+  enabled?: boolean;
+  timeoutMs?: number;
+  expectedStatus?: string;
+  keyword?: string;
+  keywordMode?: 'contains' | 'not_contains';
+  headers?: Record<string, string>;
+  body?: string;
+  degradedThresholdMs?: number;
+  followRedirects?: boolean;
+  sslExpiryWarnDays?: number;
+  tags?: string[];
+  description?: string;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export interface SloConfig {
@@ -521,5 +535,19 @@ export interface PersistedConfig {
     url: string;
     method: string;
     intervalSec: number;
+    enabled?: boolean;
+    timeoutMs?: number;
+    expectedStatus?: string;
+    keyword?: string;
+    keywordMode?: 'contains' | 'not_contains';
+    headers?: Record<string, string>;
+    body?: string;
+    degradedThresholdMs?: number;
+    followRedirects?: boolean;
+    sslExpiryWarnDays?: number;
+    tags?: string[];
+    description?: string;
+    createdAt?: string;
+    updatedAt?: string;
   }>;
 }

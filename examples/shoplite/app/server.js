@@ -1,10 +1,11 @@
 'use strict';
 
+const crypto = require('node:crypto');
 const express = require('express');
 const { Pool } = require('pg');
 const Redis = require('ioredis');
 const { context, trace, SpanStatusCode } = require('@opentelemetry/api');
-const { log } = require('./log');
+const { log, runWithRequestContext } = require('./log');
 
 const SERVICE_ROLE = process.env.SERVICE_ROLE === 'orders' ? 'orders' : 'api';
 const PORT = Number(process.env.PORT || (SERVICE_ROLE === 'orders' ? 8081 : 8080));
@@ -94,11 +95,32 @@ function extractClientIp(req) {
   return req.ip || req.socket?.remoteAddress || 'unknown';
 }
 
+function resolveRequestId(req) {
+  const incoming = req.headers && req.headers['x-request-id'];
+  if (incoming) {
+    const cleaned = String(incoming).replace(/[\r\n\t]+/g, '').trim();
+    if (cleaned) return cleaned.slice(0, 64);
+  }
+  return `req-${crypto.randomBytes(6).toString('hex')}`;
+}
+
+function resolveHttpRoute(req, fallbackPath) {
+  if (req.route && typeof req.route.path === 'string') {
+    const full = `${req.baseUrl || ''}${req.route.path}`;
+    return full || '/';
+  }
+  return fallbackPath;
+}
+
 function createAccessLogMiddleware() {
   return (req, res, next) => {
     const startNs = process.hrtime.bigint();
     const reqCtx = context.active();
     const rawPath = req.originalUrl ? req.originalUrl.split('?')[0] : req.path;
+    const requestId = resolveRequestId(req);
+
+    req.requestId = requestId;
+    res.setHeader('X-Request-Id', requestId);
 
     res.on('finish', () => {
       const durationMs = Number((Number(process.hrtime.bigint() - startNs) / 1e6).toFixed(2));
@@ -115,38 +137,74 @@ function createAccessLogMiddleware() {
       }
 
       context.with(reqCtx, () => {
-        log(level, 'http request completed', {
+        log(level, `${req.method} ${rawPath} ${status} ${durationMs}ms`, {
           method: req.method,
           path: rawPath,
           status,
           durationMs,
           clientIp: extractClientIp(req),
           userAgent: formatUserAgent(req.headers && req.headers['user-agent']),
+          request_id: requestId,
+          'http.route': resolveHttpRoute(req, rawPath),
         });
       });
     });
 
-    next();
+    runWithRequestContext({ requestId }, next);
   };
 }
 
-function inferQueryName(sql) {
+function inferQueryMeta(sql) {
   const normalized = String(sql || '').trim().replace(/\s+/g, ' ').toUpperCase();
-  if (normalized.startsWith('SELECT PG_SLEEP')) return 'pg_sleep';
-  if (normalized.startsWith('SELECT 1')) return 'health_ping';
-  if (normalized.startsWith('SELECT TO_REGCLASS')) return 'check_tables';
-  if (normalized.includes('FROM ORDERS O')) return 'list_orders';
-  if (normalized.includes('SUM(TOTAL_CENTS)')) return 'stats_orders_agg';
-  if (normalized.includes('LOW_STOCK_COUNT') && normalized.includes('GROUP BY CATEGORY')) return 'inventory_by_category';
-  if (normalized.includes('LOW_STOCK_COUNT')) return 'stats_products_agg';
-  if (normalized.includes('LEFT JOIN ORDERS')) return 'stats_top_products';
-  if (normalized.includes('WHERE NAME ILIKE')) return 'search_products';
-  if (normalized.includes('WHERE CATEGORY =')) return 'list_recommendations';
-  if (normalized.includes('WHERE ID = $1')) return 'get_product_by_id';
-  if (normalized.includes('FROM PRODUCTS ORDER BY')) return 'list_products';
-  if (normalized.startsWith('UPDATE PRODUCTS')) return 'update_product_stock';
-  if (normalized.startsWith('INSERT INTO ORDERS')) return 'insert_order';
-  return 'sql_query';
+  if (normalized.startsWith('SELECT PG_SLEEP')) {
+    return { queryName: 'pg_sleep', op: 'SELECT', table: 'pg_sleep' };
+  }
+  if (normalized.startsWith('SELECT 1')) {
+    return { queryName: 'health_ping', op: 'SELECT', table: 'health' };
+  }
+  if (normalized.startsWith('SELECT TO_REGCLASS')) {
+    return { queryName: 'check_tables', op: 'SELECT', table: 'pg_catalog' };
+  }
+  if (normalized.includes('FROM ORDERS O')) {
+    return { queryName: 'list_orders', op: 'SELECT', table: 'orders' };
+  }
+  if (normalized.includes('SUM(TOTAL_CENTS)')) {
+    return { queryName: 'stats_orders_agg', op: 'SELECT', table: 'orders' };
+  }
+  if (normalized.includes('LOW_STOCK_COUNT') && normalized.includes('GROUP BY CATEGORY')) {
+    return { queryName: 'inventory_by_category', op: 'SELECT', table: 'products' };
+  }
+  if (normalized.includes('LOW_STOCK_COUNT')) {
+    return { queryName: 'stats_products_agg', op: 'SELECT', table: 'products' };
+  }
+  if (normalized.includes('LEFT JOIN ORDERS')) {
+    return { queryName: 'stats_top_products', op: 'SELECT', table: 'products' };
+  }
+  if (normalized.includes('WHERE NAME ILIKE')) {
+    return { queryName: 'search_products', op: 'SELECT', table: 'products' };
+  }
+  if (normalized.includes('WHERE CATEGORY =')) {
+    return { queryName: 'list_recommendations', op: 'SELECT', table: 'products' };
+  }
+  if (normalized.includes('WHERE ID = $1')) {
+    return { queryName: 'get_product_by_id', op: 'SELECT', table: 'products' };
+  }
+  if (normalized.includes('FROM PRODUCTS ORDER BY')) {
+    return { queryName: 'list_products', op: 'SELECT', table: 'products' };
+  }
+  if (normalized.startsWith('UPDATE PRODUCTS')) {
+    return { queryName: 'update_product_stock', op: 'UPDATE', table: 'products' };
+  }
+  if (normalized.startsWith('INSERT INTO ORDERS')) {
+    return { queryName: 'insert_order', op: 'INSERT', table: 'orders' };
+  }
+  const opMatch = normalized.match(/^(SELECT|INSERT|UPDATE|DELETE)\b/);
+  const tableMatch = normalized.match(/\b(?:FROM|INTO|UPDATE)\s+([A-Z0-9_]+)/);
+  return {
+    queryName: 'sql_query',
+    op: opMatch ? opMatch[1] : 'SQL',
+    table: tableMatch ? tableMatch[1].toLowerCase() : 'unknown',
+  };
 }
 
 const ALLOWED_PAYMENT_METHODS = new Set(['card', 'apple_pay', 'wallet', 'bank_transfer']);
@@ -214,10 +272,10 @@ async function invalidateProductCaches(redis, ids) {
   }
   if (keys.length > 0) {
     const deleted = await redis.del(...keys).catch((err) => {
-      log('warn', 'Redis cache invalidation failed', errorAttrs(err, { operation: 'DEL', keys }));
+      log('warn', `Cache invalidation failed for ${keys.join(', ')}: ${err.message}`, errorAttrs(err, { operation: 'DEL', keys }));
       return 0;
     });
-    log('info', 'Redis cache invalidated', {
+    log('debug', `Cache invalidated ${keys.length} keys (${deleted} deleted)`, {
       operation: 'DEL',
       keys,
       keyCount: keys.length,
@@ -336,73 +394,96 @@ async function waitForTables(timeoutMs = 60000, { throwOnTimeout = true } = {}) 
   return waitForTablesPromise;
 }
 
-async function apiQuery(text, params = []) {
-  const queryName = inferQueryName(text);
+async function runPoolQuery(text, params, { onSuccess, onUndefinedTable, onConnectionError }) {
+  const meta = inferQueryMeta(text);
   const startNs = process.hrtime.bigint();
   try {
     const res = await pool.query(text, params);
     const durationMs = Number((Number(process.hrtime.bigint() - startNs) / 1e6).toFixed(2));
-    if (!dbHealthy) {
-      dbHealthy = true;
-    }
+    const rowCount = res.rowCount ?? 0;
+    onSuccess();
+    const attrs = {
+      role: SERVICE_ROLE,
+      queryName: meta.queryName,
+      op: meta.op,
+      table: meta.table,
+      durationMs,
+      rowCount,
+    };
     if (durationMs >= 200) {
-      log('warn', 'Slow database query', { role: SERVICE_ROLE, queryName, durationMs, rowCount: res.rowCount ?? 0 });
+      log('warn', `Slow query ${meta.op} ${meta.table} (${rowCount} rows) ${durationMs}ms`, attrs);
     } else {
-      log('debug', 'Database query completed', { role: SERVICE_ROLE, queryName, durationMs, rowCount: res.rowCount ?? 0 });
+      log('debug', `DB query ${meta.op} ${meta.table} (${rowCount} rows) ${durationMs}ms`, attrs);
     }
     return res;
   } catch (err) {
     const durationMs = Number((Number(process.hrtime.bigint() - startNs) / 1e6).toFixed(2));
     if (isUndefinedTableError(err)) {
-      dbHealthy = false;
-      dbRecentlyUnhealthy = true;
-      healthyStreak = 0;
-      log('warn', 'Missing schema detected (42P01), running self-healing ensureSchema()', errorAttrs(err, { queryName }));
-      await ensureSchema();
-      return pool.query(text, params);
+      const recoveredRes = await onUndefinedTable(err, meta);
+      if (recoveredRes !== undefined) {
+        return recoveredRes;
+      }
+    } else if (isConnectionError(err)) {
+      onConnectionError();
     }
-    if (isConnectionError(err)) {
-      dbHealthy = false;
-      dbRecentlyUnhealthy = true;
-      healthyStreak = 0;
-    }
-    log('error', 'Database query failed', errorAttrs(err, { role: SERVICE_ROLE, queryName, durationMs, code: err.code }));
+    log(
+      'error',
+      `DB query failed ${meta.op} ${meta.table} after ${durationMs}ms: ${err.message}`,
+      errorAttrs(err, {
+        role: SERVICE_ROLE,
+        queryName: meta.queryName,
+        op: meta.op,
+        table: meta.table,
+        durationMs,
+        code: err.code,
+      })
+    );
     throw err;
   }
 }
 
-async function ordersQuery(text, params = []) {
-  const queryName = inferQueryName(text);
-  const startNs = process.hrtime.bigint();
-  try {
-    const res = await pool.query(text, params);
-    const durationMs = Number((Number(process.hrtime.bigint() - startNs) / 1e6).toFixed(2));
-    tablesReady = true;
-    if (durationMs >= 200) {
-      log('warn', 'Slow database query', { role: SERVICE_ROLE, queryName, durationMs, rowCount: res.rowCount ?? 0 });
-    } else {
-      log('info', 'Orders DB query completed', { queryName, durationMs, rowCount: res.rowCount ?? 0 });
-    }
-    return res;
-  } catch (err) {
-    const durationMs = Number((Number(process.hrtime.bigint() - startNs) / 1e6).toFixed(2));
-    if (isUndefinedTableError(err)) {
-      tablesReady = false;
-      ordersRecentlyUnhealthy = true;
-      ordersHealthyStreak = 0;
-      log('warn', 'Orders service detected missing tables (42P01), waiting for recovery...', errorAttrs(err, { queryName }));
-      const recovered = await waitForTables(12000, { throwOnTimeout: false });
-      if (recovered) {
-        return pool.query(text, params);
+async function apiQuery(text, params = []) {
+  return runPoolQuery(text, params, {
+    onSuccess: () => {
+      if (!dbHealthy) {
+        dbHealthy = true;
       }
-    } else if (isConnectionError(err)) {
+    },
+    onUndefinedTable: async (err, meta) => {
+      dbHealthy = false;
+      dbRecentlyUnhealthy = true;
+      healthyStreak = 0;
+      log('warn', 'Missing schema detected (42P01), running self-healing ensureSchema()', errorAttrs(err, { queryName: meta.queryName }));
+      await ensureSchema();
+      return pool.query(text, params);
+    },
+    onConnectionError: () => {
+      dbHealthy = false;
+      dbRecentlyUnhealthy = true;
+      healthyStreak = 0;
+    },
+  });
+}
+
+async function ordersQuery(text, params = []) {
+  return runPoolQuery(text, params, {
+    onSuccess: () => {
+      tablesReady = true;
+    },
+    onUndefinedTable: async (err, meta) => {
       tablesReady = false;
       ordersRecentlyUnhealthy = true;
       ordersHealthyStreak = 0;
-    }
-    log('error', 'Database query failed', errorAttrs(err, { role: SERVICE_ROLE, queryName, durationMs, code: err.code }));
-    throw err;
-  }
+      log('warn', 'Orders service detected missing tables (42P01), waiting for schema recovery...', errorAttrs(err, { queryName: meta.queryName }));
+      const recovered = await waitForTables(12000, { throwOnTimeout: false });
+      return recovered ? pool.query(text, params) : undefined;
+    },
+    onConnectionError: () => {
+      tablesReady = false;
+      ordersRecentlyUnhealthy = true;
+      ordersHealthyStreak = 0;
+    },
+  });
 }
 
 function recordErrorOnSpan(err) {
@@ -423,70 +504,112 @@ function pickWeightedMixedLevel(seq) {
   return 'debug'; // 10%
 }
 
+const SYNTHETIC_USER_AGENTS = [
+  'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36',
+  'Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0',
+  'ShopLite-Mobile/2.4.1 (iOS 18.1)',
+  'curl/8.11.1',
+];
+
 function buildSyntheticLogEntry(targetLevel, seq, mode) {
-  const productId = (seq % 12) + 1;
+  const productId = (seq % SEED_PRODUCTS.length) + 1;
+  const product = SEED_PRODUCTS[productId - 1];
   const orderId = 1000 + (seq % 900);
   const paymentMethods = ['card', 'apple_pay', 'wallet', 'bank_transfer'];
   const paymentMethod = paymentMethods[seq % paymentMethods.length];
-  const paths = ['/api/products', `/api/products/${productId}`, '/api/orders', '/api/stats', '/api/search'];
-  const path = paths[seq % paths.length];
+  const requestId = `req-${(0x100000 + seq * 7919).toString(16)}`;
+  const userAgent = SYNTHETIC_USER_AGENTS[seq % SYNTHETIC_USER_AGENTS.length];
+  const clientIp = `10.244.0.${10 + (seq % 40)}`;
+  const routeSpecs = [
+    { method: 'GET', path: '/api/products', route: '/api/products', status: 200 },
+    { method: 'GET', path: `/api/products/${productId}`, route: '/api/products/:id', status: 200 },
+    { method: 'POST', path: '/api/orders', route: '/api/orders', status: 201 },
+    { method: 'GET', path: '/api/stats', route: '/api/stats', status: 200 },
+    { method: 'GET', path: '/api/search', route: '/api/search', status: 200 },
+  ];
+  const routeSpec = routeSpecs[seq % routeSpecs.length];
 
   if (targetLevel === 'info') {
     switch (seq % 5) {
-      case 0:
+      case 0: {
+        const durationMs = Number((4.2 + (seq % 35) * 0.7).toFixed(2));
         return {
-          msg: 'http request completed',
+          msg: `${routeSpec.method} ${routeSpec.path} ${routeSpec.status} ${durationMs}ms`,
           attrs: {
-            method: path === '/api/orders' && seq % 2 === 0 ? 'POST' : 'GET',
-            path,
-            status: 200,
-            durationMs: Number((4.5 + (seq % 35) * 0.7).toFixed(2)),
-            clientIp: `10.244.0.${10 + (seq % 40)}`,
-            userAgent: 'shoplite-synthetic/1.0',
+            method: routeSpec.method,
+            path: routeSpec.path,
+            status: routeSpec.status,
+            durationMs,
+            clientIp,
+            userAgent,
+            request_id: requestId,
+            'http.route': routeSpec.route,
           },
         };
-      case 1:
+      }
+      case 1: {
+        const itemCount = (seq % 3) + 1;
+        const totalCents = product.price_cents * itemCount;
         return {
-          msg: 'Order checkout completed',
+          msg: `Order #${orderId} created (${itemCount} items, $${(totalCents / 100).toFixed(2)}, ${paymentMethod})`,
           attrs: {
             orderId,
             productId,
-            itemCount: (seq % 3) + 1,
-            totalCents: (seq % 4 + 1) * 4900,
+            productName: product.name,
+            itemCount,
+            totalCents,
             paymentMethod,
+            request_id: requestId,
           },
         };
-      case 2:
+      }
+      case 2: {
+        const durationMs = Number((7.2 + (seq % 18) * 1.1).toFixed(2));
         return {
-          msg: 'Redis cache hit',
-          attrs: {
-            operation: 'GET',
-            cacheKey: `product:${productId}`,
-            productId,
-            hit: true,
-          },
-        };
-      case 3:
-        return {
-          msg: 'Payment settlement latency',
+          msg: `Payment authorized order #${orderId} via ${paymentMethod} in ${durationMs}ms`,
           attrs: {
             step: 'payment_settlement',
             orderId,
             paymentMethod,
-            latencyMs: Number((7.2 + (seq % 18) * 1.1).toFixed(2)),
+            latencyMs: durationMs,
+            durationMs,
             status: 'authorized',
+            request_id: requestId,
           },
         };
-      default:
+      }
+      case 3: {
+        const itemCount = (seq % 2) + 1;
+        const totalCents = product.price_cents * itemCount;
         return {
-          msg: 'Catalog inventory synchronized',
+          msg: `Checkout completed for order #${orderId} (${itemCount} items, $${(totalCents / 100).toFixed(2)}, ${paymentMethod})`,
           attrs: {
+            orderId,
             productId,
-            warehouse: `us-east-${(seq % 3) + 1}`,
-            syncedItems: 12,
-            durationMs: 14 + (seq % 12),
+            itemCount,
+            totalCents,
+            paymentMethod,
+            request_id: requestId,
           },
         };
+      }
+      default: {
+        const durationMs = Number((6.4 + (seq % 14) * 0.8).toFixed(2));
+        const path = `/api/recommendations/${productId}`;
+        return {
+          msg: `GET ${path} 200 ${durationMs}ms`,
+          attrs: {
+            method: 'GET',
+            path,
+            status: 200,
+            durationMs,
+            clientIp,
+            userAgent,
+            request_id: requestId,
+            'http.route': '/api/recommendations/:id',
+          },
+        };
+      }
     }
   }
 
@@ -494,53 +617,69 @@ function buildSyntheticLogEntry(targetLevel, seq, mode) {
     switch (seq % 5) {
       case 0:
         return {
-          msg: 'Redis cache eviction',
+          msg: '404 GET /api/nonexistent-route',
           attrs: {
-            operation: 'EVICT',
-            cacheKey: `rec:${productId}`,
-            reason: 'maxmemory-lru',
-            evictedKeys: 1 + (seq % 4),
+            method: 'GET',
+            path: '/api/nonexistent-route',
+            status: 404,
+            request_id: requestId,
           },
         };
-      case 1:
+      case 1: {
+        const qty = 1 + (seq % 4);
         return {
-          msg: 'DB connection pool wait',
+          msg: `Inventory low: ${product.name} (${qty} left)`,
+          attrs: {
+            productId,
+            productName: product.name,
+            qty,
+            remainingStock: qty,
+            request_id: requestId,
+          },
+        };
+      }
+      case 2: {
+        const durationMs = 220 + (seq % 180);
+        return {
+          msg: `Slow query SELECT products (5 rows) ${durationMs}ms`,
+          attrs: {
+            role: SERVICE_ROLE,
+            queryName: 'stats_top_products',
+            op: 'SELECT',
+            table: 'products',
+            durationMs,
+            rowCount: 5,
+            request_id: requestId,
+          },
+        };
+      }
+      case 3: {
+        const available = seq % 4;
+        return {
+          msg: `Insufficient inventory for ${product.name}: requested 25, ${available} available`,
+          attrs: {
+            productId,
+            productName: product.name,
+            requested: 25,
+            available,
+            request_id: requestId,
+          },
+        };
+      }
+      default: {
+        const waitMs = 18 + (seq % 45);
+        const waitingCount = 1 + (seq % 3);
+        return {
+          msg: `DB connection pool wait (${waitingCount} waiting, ${waitMs}ms)`,
           attrs: {
             poolActive: 5,
             poolMax: 5,
-            waitingCount: 1 + (seq % 3),
-            waitMs: 18 + (seq % 45),
+            waitingCount,
+            waitMs,
+            request_id: requestId,
           },
         };
-      case 2:
-        return {
-          msg: 'Payment gateway timeout retry',
-          attrs: {
-            attempt: (seq % 2) + 1,
-            maxAttempts: 3,
-            gateway: 'stripe-sim',
-            orderId,
-            backoffMs: 150 * ((seq % 2) + 1),
-          },
-        };
-      case 3:
-        return {
-          msg: 'Insufficient inventory',
-          attrs: {
-            productId,
-            requested: 25,
-            available: seq % 4,
-          },
-        };
-      default:
-        return {
-          msg: 'Slow database query',
-          attrs: {
-            queryName: 'stats_top_products',
-            durationMs: 220 + (seq % 180),
-            rowCount: 5,
-          },
-        };
+      }
     }
   }
 
@@ -549,38 +688,44 @@ function buildSyntheticLogEntry(targetLevel, seq, mode) {
       case 0: {
         const err = new Error(`Deadlock detected while updating stock for product ${productId}`);
         err.name = 'DatabaseDeadlockError';
+        const durationMs = 35 + (seq % 40);
         return {
-          msg: 'Database deadlocked transaction rolled back',
+          msg: `DB query failed UPDATE products after ${durationMs}ms: ${err.message}`,
           attrs: errorAttrs(err, {
-            sqlState: '40P01',
+            role: SERVICE_ROLE,
+            queryName: 'update_product_stock',
+            op: 'UPDATE',
             table: 'products',
+            sqlState: '40P01',
             productId,
             orderId,
+            durationMs,
+            request_id: requestId,
           }),
         };
       }
       case 1: {
-        const err = new Error(`Inventory count mismatch on product ${productId}`);
-        err.name = 'InventorySyncError';
+        const err = new Error('Upstream payment processor timed out after 5000ms');
+        err.name = 'GatewayTimeoutError';
         return {
-          msg: 'Inventory sync mismatch',
+          msg: `Payment timeout order #${orderId} via ${paymentMethod} after 5000ms`,
           attrs: errorAttrs(err, {
+            orderId,
             productId,
-            expectedStock: 24,
-            actualStock: 19,
-            warehouse: 'us-east-1',
+            paymentMethod,
+            timeoutMs: 5000,
+            request_id: requestId,
           }),
         };
       }
       case 2: {
-        const err = new Error('Upstream payment processor timed out after 5000ms');
-        err.name = 'GatewayTimeoutError';
+        const err = new Error('Simulated downstream service failure');
         return {
-          msg: 'Payment gateway timeout',
+          msg: `GET /api/error failed: ${err.message}`,
           attrs: errorAttrs(err, {
-            orderId,
-            paymentMethod,
-            timeoutMs: 5000,
+            'http.method': 'GET',
+            'http.route': '/api/error',
+            request_id: requestId,
           }),
         };
       }
@@ -588,11 +733,12 @@ function buildSyntheticLogEntry(targetLevel, seq, mode) {
         const err = new Error('Redis socket closed unexpectedly (ECONNRESET)');
         err.name = 'RedisConnectionError';
         return {
-          msg: 'Redis cache write failed',
+          msg: `Redis cache write failed for product:${productId}: ${err.message}`,
           attrs: errorAttrs(err, {
             operation: 'SETEX',
             cacheKey: `product:${productId}`,
             code: 'ECONNRESET',
+            request_id: requestId,
           }),
         };
       }
@@ -600,37 +746,64 @@ function buildSyntheticLogEntry(targetLevel, seq, mode) {
   }
 
   // debug
-  switch (seq % 3) {
+  switch (seq % 4) {
     case 0:
       return {
-        msg: 'Database query completed',
+        msg: `Cache hit product:${productId}`,
         attrs: {
-          queryName: 'get_product_by_id',
-          durationMs: Number((1.1 + (seq % 5) * 0.4).toFixed(2)),
-          rowCount: 1,
-        },
-      };
-    case 1:
-      return {
-        msg: 'Product cache key lookup',
-        attrs: {
-          operation: 'TTL',
+          operation: 'GET',
           cacheKey: `product:${productId}`,
-          ttlRemainingSec: 5 + (seq % 25),
+          productId,
+          hit: true,
+          request_id: requestId,
         },
       };
-    default:
+    case 1: {
+      const durationMs = Number((2.1 + (seq % 7) * 0.6).toFixed(2));
       return {
-        msg: 'http request completed',
+        msg: `Cache miss product:${productId} -> loaded from DB in ${durationMs}ms`,
+        attrs: {
+          operation: 'SETEX',
+          cacheKey: `product:${productId}`,
+          productId,
+          ttlSec: 30,
+          durationMs,
+          hit: false,
+          request_id: requestId,
+        },
+      };
+    }
+    case 2: {
+      const durationMs = Number((1.1 + (seq % 5) * 0.4).toFixed(2));
+      return {
+        msg: `DB query SELECT products (1 rows) ${durationMs}ms`,
+        attrs: {
+          role: SERVICE_ROLE,
+          queryName: 'get_product_by_id',
+          op: 'SELECT',
+          table: 'products',
+          durationMs,
+          rowCount: 1,
+          request_id: requestId,
+        },
+      };
+    }
+    default: {
+      const durationMs = Number((0.8 + (seq % 3) * 0.3).toFixed(2));
+      return {
+        msg: `GET /healthz 200 ${durationMs}ms`,
         attrs: {
           method: 'GET',
           path: '/healthz',
           status: 200,
-          durationMs: Number((0.8 + (seq % 3) * 0.3).toFixed(2)),
+          durationMs,
           clientIp: '10.244.0.1',
           userAgent: 'kube-probe/1.31',
+          request_id: requestId,
+          'http.route': '/healthz',
         },
       };
+    }
   }
 }
 
@@ -774,23 +947,30 @@ function createApiApp(redis) {
       if (redis && redis.status === 'ready') {
         const cached = await redis.get(cacheKey);
         if (cached) {
-          log('info', 'Redis cache hit', { operation: 'GET', cacheKey, productId: id, hit: true });
+          log('debug', `Cache hit ${cacheKey}`, { operation: 'GET', cacheKey, productId: id, hit: true });
           return res.json({ product: JSON.parse(cached), cached: true });
         }
       } else {
-        log('debug', 'Redis cache bypassed', {
+        log('debug', `Cache bypassed for ${cacheKey} (redis ${redis ? redis.status : 'uninitialized'})`, {
           operation: 'GET',
           cacheKey,
           status: redis ? redis.status : 'uninitialized',
         });
       }
 
+      const dbStartNs = process.hrtime.bigint();
       const { rows } = await apiQuery(
         'SELECT id, name, category, description, price_cents, stock, image_emoji, created_at FROM products WHERE id = $1',
         [id]
       );
+      const dbDurationMs = Number((Number(process.hrtime.bigint() - dbStartNs) / 1e6).toFixed(2));
       if (rows.length === 0) {
-        log('warn', 'Product lookup not found', { productId: id });
+        log('warn', `404 ${req.method} ${req.originalUrl.split('?')[0]} - product #${id} not found`, {
+          method: req.method,
+          path: req.originalUrl.split('?')[0],
+          productId: id,
+          status: 404,
+        });
         return res.status(404).json({ error: 'Product not found' });
       }
 
@@ -798,11 +978,12 @@ function createApiApp(redis) {
       if (redis && redis.status === 'ready') {
         await redis.setex(cacheKey, 30, JSON.stringify(product));
       }
-      log('info', 'Redis cache miss', {
+      log('debug', `Cache miss ${cacheKey} -> loaded from DB in ${dbDurationMs}ms`, {
         operation: 'SETEX',
         cacheKey,
         productId: id,
         ttlSec: 30,
+        durationMs: dbDurationMs,
         hit: false,
       });
       return res.json({ product, cached: false });
@@ -844,10 +1025,16 @@ function createApiApp(redis) {
       if (rows.length === 0) {
         const existing = await apiQuery('SELECT id, stock FROM products WHERE id = $1', [id]);
         if (existing.rows.length === 0) {
-          log('warn', 'Stock update product not found', { productId: id, delta });
+          log('warn', `404 ${req.method} ${req.originalUrl.split('?')[0]} - product #${id} not found`, {
+            method: req.method,
+            path: req.originalUrl.split('?')[0],
+            productId: id,
+            delta,
+            status: 404,
+          });
           return res.status(404).json({ error: 'Product not found' });
         }
-        log('warn', 'Insufficient inventory', {
+        log('warn', `Insufficient inventory for product #${id}: delta ${delta}, ${existing.rows[0].stock} available`, {
           endpoint: '/api/products/:id/stock',
           productId: id,
           delta,
@@ -860,7 +1047,19 @@ function createApiApp(redis) {
       }
 
       await invalidateProductCaches(redis, [id]);
-      log('info', 'Product stock updated', { productId: id, delta, stock: rows[0].stock });
+      if (rows[0].stock <= 5) {
+        log('warn', `Inventory low: ${rows[0].name} (${rows[0].stock} left)`, {
+          productId: id,
+          productName: rows[0].name,
+          qty: rows[0].stock,
+        });
+      }
+      log('info', `Stock updated for ${rows[0].name} (${delta >= 0 ? `+${delta}` : delta}, now ${rows[0].stock})`, {
+        productId: id,
+        productName: rows[0].name,
+        delta,
+        stock: rows[0].stock,
+      });
       return res.json({ product: rows[0] });
     } catch (err) {
       return next(err);
@@ -883,7 +1082,7 @@ function createApiApp(redis) {
       if (redis && redis.status === 'ready') {
         const cached = await redis.get(cacheKey);
         if (cached) {
-          log('info', 'Redis cache hit', { operation: 'GET', cacheKey, productId: id, hit: true });
+          log('debug', `Cache hit ${cacheKey}`, { operation: 'GET', cacheKey, productId: id, hit: true });
           return res.json({
             productId: id,
             recommendations: JSON.parse(cached),
@@ -892,12 +1091,18 @@ function createApiApp(redis) {
         }
       }
 
+      const dbStartNs = process.hrtime.bigint();
       const { rows: targetRows } = await apiQuery(
         'SELECT id, category FROM products WHERE id = $1',
         [id]
       );
       if (targetRows.length === 0) {
-        log('warn', 'Recommendations target product not found', { productId: id });
+        log('warn', `404 ${req.method} ${req.originalUrl.split('?')[0]} - product #${id} not found`, {
+          method: req.method,
+          path: req.originalUrl.split('?')[0],
+          productId: id,
+          status: 404,
+        });
         return res.status(404).json({ error: 'Product not found' });
       }
 
@@ -909,16 +1114,18 @@ function createApiApp(redis) {
          ORDER BY id ASC`,
         [category, id]
       );
+      const dbDurationMs = Number((Number(process.hrtime.bigint() - dbStartNs) / 1e6).toFixed(2));
 
       if (redis && redis.status === 'ready') {
         await redis.setex(cacheKey, 20, JSON.stringify(recRows));
       }
-      log('info', 'Redis cache miss', {
+      log('debug', `Cache miss ${cacheKey} -> loaded from DB in ${dbDurationMs}ms`, {
         operation: 'SETEX',
         cacheKey,
         productId: id,
         category,
         ttlSec: 20,
+        durationMs: dbDurationMs,
         hit: false,
       });
       return res.json({
@@ -973,7 +1180,10 @@ function createApiApp(redis) {
     try {
       const upstream = await fetch(`${ORDERS_URL}/orders`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(req.requestId ? { 'X-Request-Id': req.requestId } : {}),
+        },
         body: JSON.stringify({
           productId,
           quantity,
@@ -984,21 +1194,32 @@ function createApiApp(redis) {
       const body = await upstream.json().catch(() => ({}));
       if (upstream.ok) {
         await invalidateProductCaches(redis, [productId]);
-        log('info', 'Checkout completed', {
-          orderId: body?.order?.id,
-          productId,
-          itemCount: quantity,
-          totalCents: body?.order?.total_cents,
-          paymentMethod,
-        });
+        const orderId = body?.order?.id ?? 'unknown';
+        const totalCents = Number(body?.order?.total_cents || 0);
+        log(
+          'info',
+          `Checkout completed for order #${orderId} (${quantity} items, $${(totalCents / 100).toFixed(2)}, ${paymentMethod})`,
+          {
+            orderId: body?.order?.id,
+            productId,
+            itemCount: quantity,
+            totalCents: body?.order?.total_cents,
+            paymentMethod,
+          }
+        );
       } else {
-        log(upstream.status >= 500 ? 'error' : 'warn', 'Checkout upstream rejected', {
-          status: upstream.status,
-          productId,
-          itemCount: quantity,
-          paymentMethod,
-          reason: body?.error || 'upstream_error',
-        });
+        const reason = body?.error || 'upstream_error';
+        log(
+          upstream.status >= 500 ? 'error' : 'warn',
+          `Checkout failed for product #${productId} (${upstream.status}): ${reason}`,
+          {
+            status: upstream.status,
+            productId,
+            itemCount: quantity,
+            paymentMethod,
+            reason,
+          }
+        );
       }
       return res.status(upstream.status).json(body);
     } catch (err) {
@@ -1006,9 +1227,11 @@ function createApiApp(redis) {
     }
   });
 
-  app.get('/api/orders', async (_req, res, next) => {
+  app.get('/api/orders', async (req, res, next) => {
     try {
-      const upstream = await fetch(`${ORDERS_URL}/orders`);
+      const upstream = await fetch(`${ORDERS_URL}/orders`, {
+        headers: req.requestId ? { 'X-Request-Id': req.requestId } : undefined,
+      });
       const body = await upstream.json().catch(() => ({}));
       res.status(upstream.status).json(body);
     } catch (err) {
@@ -1016,9 +1239,11 @@ function createApiApp(redis) {
     }
   });
 
-  app.get('/api/inventory', async (_req, res, next) => {
+  app.get('/api/inventory', async (req, res, next) => {
     try {
-      const upstream = await fetch(`${ORDERS_URL}/inventory`);
+      const upstream = await fetch(`${ORDERS_URL}/inventory`, {
+        headers: req.requestId ? { 'X-Request-Id': req.requestId } : undefined,
+      });
       const body = await upstream.json().catch(() => ({}));
       res.status(upstream.status).json(body);
     } catch (err) {
@@ -1076,7 +1301,7 @@ function createApiApp(redis) {
     try {
       await apiQuery('SELECT pg_sleep(0.6 + random() * 0.6)');
       const elapsedMs = Date.now() - start;
-      log('warn', 'Slow database endpoint completed', { elapsedMs });
+      log('warn', `Slow endpoint /api/slow completed in ${elapsedMs}ms`, { elapsedMs });
       res.json({ ok: true, elapsedMs });
     } catch (err) {
       next(err);
@@ -1166,14 +1391,21 @@ function createApiApp(redis) {
     return res.json(payload);
   });
 
-  app.use((_req, res) => {
+  app.use((req, res) => {
+    const reqPath = req.originalUrl ? req.originalUrl.split('?')[0] : req.path;
+    log('warn', `404 ${req.method} ${reqPath}`, {
+      method: req.method,
+      path: reqPath,
+      status: 404,
+    });
     res.status(404).json({ error: 'Route not found' });
   });
 
   app.use((err, req, res, _next) => {
+    const rawPath = req.originalUrl ? req.originalUrl.split('?')[0] : req.path;
     if (err instanceof SyntaxError && err.status === 400 && 'body' in err) {
-      log('warn', 'Validation rejected', {
-        endpoint: req.originalUrl,
+      log('warn', `Validation rejected ${req.method} ${rawPath}: Invalid JSON request body`, {
+        endpoint: rawPath,
         reason: 'Invalid JSON request body',
       });
       return res.status(400).json({ error: 'Invalid JSON request body' });
@@ -1181,10 +1413,10 @@ function createApiApp(redis) {
     recordErrorOnSpan(err);
     log(
       'error',
-      'API request failed',
+      `${req.method} ${rawPath} failed: ${err.message}`,
       errorAttrs(err, {
         'http.method': req.method,
-        'http.route': req.originalUrl,
+        'http.route': resolveHttpRoute(req, rawPath),
       })
     );
     return res.status(500).json({ error: 'Internal server error' });
@@ -1204,7 +1436,7 @@ async function executeOrderTransaction(productId, quantity, customerEmail, payme
 
     if (prodRows.length === 0) {
       await client.query('ROLLBACK');
-      log('warn', 'Order fulfillment step', {
+      log('warn', `Order product #${productId} not found`, {
         step: 'product_lookup',
         outcome: 'not_found',
         productId,
@@ -1213,7 +1445,7 @@ async function executeOrderTransaction(productId, quantity, customerEmail, payme
     }
 
     const product = prodRows[0];
-    log('info', 'Order fulfillment step', {
+    log('debug', `Locked inventory for ${product.name} (requested ${quantity}, ${product.stock} in stock)`, {
       step: 'inventory_lock',
       productId,
       productName: product.name,
@@ -1223,7 +1455,7 @@ async function executeOrderTransaction(productId, quantity, customerEmail, payme
 
     if (product.stock < quantity) {
       await client.query('ROLLBACK');
-      log('warn', 'Insufficient inventory', {
+      log('warn', `Insufficient inventory for ${product.name}: requested ${quantity}, ${product.stock} available`, {
         productId,
         productName: product.name,
         requested: quantity,
@@ -1246,13 +1478,15 @@ async function executeOrderTransaction(productId, quantity, customerEmail, payme
     if (Math.random() < PAYMENT_FAILURE_RATE) {
       await client.query('ROLLBACK');
       const err = new Error('payment gateway timeout');
+      err.name = 'GatewayTimeoutError';
       recordErrorOnSpan(err);
       log(
         'error',
-        'Payment settlement failed',
+        `Payment timeout for ${product.name} (${quantity} items, $${(totalCents / 100).toFixed(2)}, ${paymentMethod}) after ${settlementLatencyMs}ms`,
         errorAttrs(err, {
           step: 'payment_settlement',
           productId,
+          productName: product.name,
           quantity,
           paymentMethod,
           totalCents,
@@ -1261,16 +1495,6 @@ async function executeOrderTransaction(productId, quantity, customerEmail, payme
       );
       return { status: 502, body: { error: 'payment gateway timeout' } };
     }
-
-    log('info', 'Payment settlement latency', {
-      step: 'payment_settlement',
-      productId,
-      quantity,
-      paymentMethod,
-      totalCents,
-      latencyMs: settlementLatencyMs,
-      status: 'authorized',
-    });
 
     const remaining = product.stock - quantity;
     const restocked = remaining < 5;
@@ -1286,26 +1510,42 @@ async function executeOrderTransaction(productId, quantity, customerEmail, payme
     await client.query('COMMIT');
 
     const order = orderRows[0];
-    log('info', 'Order created', {
+    log('info', `Payment authorized order #${order.id} via ${paymentMethod} in ${settlementLatencyMs}ms`, {
+      step: 'payment_settlement',
       orderId: order.id,
       productId,
-      productName: product.name,
-      itemCount: quantity,
       quantity,
-      totalCents,
       paymentMethod,
-      restocked,
-      remainingStock: finalStock,
+      totalCents,
+      latencyMs: settlementLatencyMs,
+      durationMs: settlementLatencyMs,
+      status: 'authorized',
     });
-    log('info', 'Order fulfillment step', {
-      step: 'commit_order',
-      orderId: order.id,
-      productId,
-      remainingStock: finalStock,
-      restocked,
-    });
+    log(
+      'info',
+      `Order #${order.id} created (${quantity} items, $${(totalCents / 100).toFixed(2)}, ${paymentMethod})`,
+      {
+        orderId: order.id,
+        productId,
+        productName: product.name,
+        itemCount: quantity,
+        quantity,
+        totalCents,
+        paymentMethod,
+        restocked,
+        remainingStock: finalStock,
+      }
+    );
+    if (remaining <= 5) {
+      log('warn', `Inventory low: ${product.name} (${remaining} left)`, {
+        productId,
+        productName: product.name,
+        qty: remaining,
+        remainingStock: finalStock,
+      });
+    }
     if (restocked) {
-      log('info', 'Inventory auto-restocked', {
+      log('info', `Inventory auto-restocked ${product.name} (+25 units, ${finalStock} in stock)`, {
         productId,
         productName: product.name,
         addedUnits: 25,
@@ -1468,14 +1708,21 @@ function createOrdersApp() {
     }
   });
 
-  app.use((_req, res) => {
+  app.use((req, res) => {
+    const reqPath = req.originalUrl ? req.originalUrl.split('?')[0] : req.path;
+    log('warn', `404 ${req.method} ${reqPath}`, {
+      method: req.method,
+      path: reqPath,
+      status: 404,
+    });
     res.status(404).json({ error: 'Route not found' });
   });
 
   app.use((err, req, res, _next) => {
+    const rawPath = req.originalUrl ? req.originalUrl.split('?')[0] : req.path;
     if (err instanceof SyntaxError && err.status === 400 && 'body' in err) {
-      log('warn', 'Validation rejected', {
-        endpoint: req.originalUrl,
+      log('warn', `Validation rejected ${req.method} ${rawPath}: Invalid JSON request body`, {
+        endpoint: rawPath,
         reason: 'Invalid JSON request body',
       });
       return res.status(400).json({ error: 'Invalid JSON request body' });
@@ -1483,10 +1730,10 @@ function createOrdersApp() {
     recordErrorOnSpan(err);
     log(
       'error',
-      'Orders service error',
+      `${req.method} ${rawPath} failed: ${err.message}`,
       errorAttrs(err, {
         'http.method': req.method,
-        'http.route': req.originalUrl,
+        'http.route': resolveHttpRoute(req, rawPath),
       })
     );
     return res.status(500).json({ error: 'Internal server error' });
@@ -1510,17 +1757,21 @@ function startPeriodicTelemetry(redis) {
     const heapUsedMb = Number((mem.heapUsed / (1024 * 1024)).toFixed(1));
     const uptimeSec = Math.floor(process.uptime());
 
-    log('info', 'Periodic pool & cache telemetry', {
-      role: SERVICE_ROLE,
-      cacheSize,
-      dbPoolActive,
-      dbPoolTotal,
-      dbPoolIdle,
-      dbPoolWaiting,
-      uptimeSec,
-      rssMb,
-      heapUsedMb,
-    });
+    log(
+      'info',
+      `Telemetry: pool ${dbPoolActive}/${dbPoolTotal} active (${dbPoolWaiting} waiting), cache ${cacheSize} keys, rss ${rssMb}MB, uptime ${uptimeSec}s`,
+      {
+        role: SERVICE_ROLE,
+        cacheSize,
+        dbPoolActive,
+        dbPoolTotal,
+        dbPoolIdle,
+        dbPoolWaiting,
+        uptimeSec,
+        rssMb,
+        heapUsedMb,
+      }
+    );
   }, 30000);
 
   if (typeof timer.unref === 'function') {
@@ -1611,7 +1862,7 @@ async function start() {
   const telemetryTimer = startPeriodicTelemetry(redis);
 
   const server = app.listen(PORT, '0.0.0.0', () => {
-    log('info', 'ShopLite service listening', { role: SERVICE_ROLE, port: PORT });
+    log('info', `ShopLite ${SERVICE_ROLE} service listening on port ${PORT}`, { role: SERVICE_ROLE, port: PORT });
   });
 
   let shuttingDown = false;

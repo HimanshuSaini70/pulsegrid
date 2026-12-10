@@ -46,63 +46,75 @@ spec:
               while true; do
                 i=$((i + 1))
                 now_ts="$(date +%s)"
-                if [ $(( now_ts - last_log_ts )) -ge 25 ]; then
+                req_id="req-${now_ts}-${i}"
+                case $(( i % 5 )) in
+                  0) ua="Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" ;;
+                  1) ua="Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0" ;;
+                  2) ua="Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1" ;;
+                  3) ua="ShopLite-Mobile/2.4.1 (Android 15; Pixel 9)" ;;
+                  4) ua="ShopLite-WebApp/1.0" ;;
+                esac
+                if [ $(( now_ts - last_log_ts )) -ge 30 ]; then
                   last_log_ts="$now_ts"
-                  curl -s -o /dev/null --max-time 5 -X POST -H "Content-Type: application/json" -d '{"count":15,"level":"mixed","mode":"loadgen"}' "$API_URL/api/admin/generate-logs" || true
+                  curl -s -o /dev/null --max-time 5 -X POST \
+                    -H "Content-Type: application/json" \
+                    -H "User-Agent: ${ua}" \
+                    -H "X-Request-Id: ${req_id}-burst" \
+                    -d '{"count":10,"level":"mixed","mode":"loadgen"}' \
+                    "$API_URL/api/admin/generate-logs" || true
                 fi
-                pid12=$(( (i % 12) + 1 ))
-                pid15=$(( (i % 15) + 1 ))
-                if [ $(( i % 20 )) -eq 0 ]; then
-                  curl -s -o /dev/null --max-time 5 "$API_URL/api/error" || true
-                elif [ $(( i % 10 )) -eq 5 ]; then
-                  curl -s -o /dev/null --max-time 5 "$API_URL/api/slow" || true
+                pid6=$(( (i % 6) + 1 ))
+                case $(( i % 5 )) in
+                  0) qterm="laptop" ;;
+                  1) qterm="headphones" ;;
+                  2) qterm="keyboard" ;;
+                  3) qterm="usb" ;;
+                  4) qterm="monitor" ;;
+                esac
+                case $(( i % 4 )) in
+                  0) pay_method="card" ;;
+                  1) pay_method="apple_pay" ;;
+                  2) pay_method="wallet" ;;
+                  3) pay_method="bank_transfer" ;;
+                esac
+                if [ $(( i % 29 )) -eq 0 ]; then
+                  curl -s -o /dev/null --max-time 5 -H "User-Agent: ${ua}" -H "X-Request-Id: ${req_id}" "$API_URL/api/error" || true
+                elif [ $(( i % 17 )) -eq 0 ]; then
+                  curl -s -o /dev/null --max-time 5 -H "User-Agent: ${ua}" -H "X-Request-Id: ${req_id}" "$API_URL/api/slow" || true
                 else
                   case $(( i % 14 )) in
-                    0)
-                      curl -s -o /dev/null --max-time 5 "$API_URL/api/products" || true
+                    0|1)
+                      curl -s -o /dev/null --max-time 5 -H "User-Agent: ${ua}" -H "X-Request-Id: ${req_id}" "$API_URL/api/products" || true
                       ;;
-                    1|2)
-                      curl -s -o /dev/null --max-time 5 "$API_URL/api/products/$pid15" || true
+                    2|3|4)
+                      curl -s -o /dev/null --max-time 5 -H "User-Agent: ${ua}" -H "X-Request-Id: ${req_id}" "$API_URL/api/products/$pid6" || true
                       ;;
-                    3)
-                      if [ $(( i % 3 )) -eq 0 ]; then
-                        curl -s -o /dev/null --max-time 5 "$API_URL/api/search?q=nonexistent" || true
-                      else
-                        curl -s -o /dev/null --max-time 5 "$API_URL/api/search?q=audio" || true
-                      fi
+                    5|6)
+                      curl -s -o /dev/null --max-time 5 -H "User-Agent: ${ua}" -H "X-Request-Id: ${req_id}" "$API_URL/api/search?q=$qterm" || true
                       ;;
-                    4)
-                      curl -s -o /dev/null --max-time 5 "$API_URL/api/recommendations/$pid12" || true
+                    7|8)
+                      curl -s -o /dev/null --max-time 5 -H "User-Agent: ${ua}" -H "X-Request-Id: ${req_id}" "$API_URL/api/recommendations/$pid6" || true
                       ;;
-                    5)
-                      curl -s -o /dev/null --max-time 5 "$API_URL/api/stats" || true
-                      ;;
-                    6)
-                      curl -s -o /dev/null --max-time 5 "$API_URL/api/inventory" || true
-                      ;;
-                    7)
-                      curl -s -o /dev/null --max-time 5 "$API_URL/api/health/deep" || true
-                      ;;
-                    8|9)
-                      if [ $(( i % 11 )) -eq 0 ]; then
-                        curl -s -o /dev/null --max-time 5 -X POST -H "Content-Type: application/json" -d "{\"productId\":$pid12,\"quantity\":999}" "$API_URL/api/orders" || true
-                      elif [ $(( i % 13 )) -eq 0 ]; then
-                        curl -s -o /dev/null --max-time 5 -X POST -H "Content-Type: application/json" -d '{}' "$API_URL/api/orders" || true
-                      else
-                        curl -s -o /dev/null --max-time 5 -X POST -H "Content-Type: application/json" -d "{\"productId\":$pid12,\"quantity\":1,\"customerEmail\":\"loadgen@shoplite.local\"}" "$API_URL/api/orders" || true
-                      fi
-                      ;;
-                    10)
-                      curl -s -o /dev/null --max-time 5 -X PATCH -H "Content-Type: application/json" -d '{"delta":1}' "$API_URL/api/products/$pid12/stock" || true
+                    9|10)
+                      curl -s -o /dev/null --max-time 5 -X POST \
+                        -H "Content-Type: application/json" \
+                        -H "User-Agent: ${ua}" \
+                        -H "X-Request-Id: ${req_id}" \
+                        -d "{\"productId\":$pid6,\"quantity\":1,\"paymentMethod\":\"$pay_method\",\"customerEmail\":\"shopper${pid6}@shoplite.local\"}" \
+                        "$API_URL/api/orders" || true
                       ;;
                     11)
-                      curl -s -o /dev/null --max-time 5 "$API_URL/api/orders" || true
+                      curl -s -o /dev/null --max-time 5 -H "User-Agent: ${ua}" -H "X-Request-Id: ${req_id}" "$API_URL/api/orders" || true
                       ;;
                     12)
-                      curl -s -o /dev/null --max-time 5 "$API_URL/api/nonexistent-route" || true
+                      curl -s -o /dev/null --max-time 5 -H "User-Agent: ${ua}" -H "X-Request-Id: ${req_id}" "$API_URL/api/inventory" || true
                       ;;
                     13)
-                      curl -s -o /dev/null --max-time 5 "$API_URL/api/products/$pid12" || true
+                      if [ $(( i % 3 )) -eq 0 ]; then
+                        curl -s -o /dev/null --max-time 5 -H "User-Agent: ${ua}" -H "X-Request-Id: ${req_id}" "$API_URL/api/nonexistent-route" || true
+                      else
+                        curl -s -o /dev/null --max-time 5 -H "User-Agent: ${ua}" -H "X-Request-Id: ${req_id}" "$API_URL/api/stats" || true
+                      fi
                       ;;
                   esac
                 fi

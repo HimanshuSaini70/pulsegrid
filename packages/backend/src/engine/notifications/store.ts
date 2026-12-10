@@ -1011,6 +1011,40 @@ export function listSilences(): AlertSilence[] {
   return notificationStore.silences;
 }
 
+function normalizeSilenceMatch(rawMatch?: AlertSilenceMatch): AlertSilenceMatch {
+  const match: AlertSilenceMatch = {};
+  if (rawMatch?.service && typeof rawMatch.service === 'string' && rawMatch.service.trim() !== '') {
+    match.service = rawMatch.service.trim();
+  }
+  if (rawMatch?.severity) {
+    match.severity = rawMatch.severity;
+  }
+  if (rawMatch?.ruleId && typeof rawMatch.ruleId === 'string' && rawMatch.ruleId.trim() !== '') {
+    match.ruleId = rawMatch.ruleId.trim();
+  }
+  if (rawMatch?.labels && typeof rawMatch.labels === 'object' && !Array.isArray(rawMatch.labels)) {
+    const labels: Record<string, string> = {};
+    for (const [k, v] of Object.entries(rawMatch.labels)) {
+      if (k.trim() !== '' && typeof v === 'string') {
+        labels[k.trim()] = v;
+      }
+    }
+    if (Object.keys(labels).length > 0) {
+      match.labels = labels;
+    }
+  }
+  return match;
+}
+
+export interface UpdateSilenceInput {
+  name?: string;
+  reason?: string;
+  match?: AlertSilenceMatch;
+  startsAt?: string;
+  endsAt?: string;
+  durationMinutes?: number;
+}
+
 export function createSilence(input: CreateSilenceInput): AlertSilence {
   notificationStore.ensureLoaded();
   if (typeof input.name !== 'string' || input.name.trim() === '') {
@@ -1039,19 +1073,7 @@ export function createSilence(input: CreateSilenceInput): AlertSilence {
     throw new NotificationValidationError('endsAt must be after startsAt', 'endsAt');
   }
 
-  const match: AlertSilenceMatch = {};
-  if (input.match?.service && input.match.service.trim() !== '') {
-    match.service = input.match.service.trim();
-  }
-  if (input.match?.severity) {
-    match.severity = input.match.severity;
-  }
-  if (input.match?.ruleId && input.match.ruleId.trim() !== '') {
-    match.ruleId = input.match.ruleId.trim();
-  }
-  if (input.match?.labels && Object.keys(input.match.labels).length > 0) {
-    match.labels = { ...input.match.labels };
-  }
+  const match = normalizeSilenceMatch(input.match);
 
   const silence: AlertSilence = {
     id: `sil-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
@@ -1067,6 +1089,72 @@ export function createSilence(input: CreateSilenceInput): AlertSilence {
   notificationStore.silences.unshift(silence);
   notificationStore.persist();
   return silence;
+}
+
+export function updateSilence(silenceId: string, input: UpdateSilenceInput): AlertSilence | null {
+  notificationStore.ensureLoaded();
+  const idx = notificationStore.silences.findIndex((s) => s.id === silenceId);
+  if (idx < 0) return null;
+
+  const existing = notificationStore.silences[idx];
+
+  let name = existing.name;
+  if (input.name !== undefined) {
+    if (typeof input.name !== 'string' || input.name.trim() === '') {
+      throw new NotificationValidationError('Silence name must be a non-empty string', 'name');
+    }
+    name = input.name.trim();
+  }
+
+  let reason = existing.reason;
+  if (input.reason !== undefined) {
+    if (typeof input.reason !== 'string') {
+      throw new NotificationValidationError('Silence reason must be a string', 'reason');
+    }
+    const trimmedReason = input.reason.trim();
+    reason = trimmedReason === '' ? undefined : trimmedReason;
+  }
+
+  const startsAtMs =
+    input.startsAt !== undefined ? Date.parse(input.startsAt) : Date.parse(existing.startsAt);
+  if (!Number.isFinite(startsAtMs)) {
+    throw new NotificationValidationError('startsAt must be a valid ISO timestamp', 'startsAt');
+  }
+
+  let endsAtMs: number;
+  if (input.endsAt !== undefined) {
+    endsAtMs = Date.parse(input.endsAt);
+    if (!Number.isFinite(endsAtMs)) {
+      throw new NotificationValidationError('endsAt must be a valid ISO timestamp', 'endsAt');
+    }
+  } else if (typeof input.durationMinutes === 'number' && Number.isFinite(input.durationMinutes) && input.durationMinutes > 0) {
+    endsAtMs = startsAtMs + input.durationMinutes * 60_000;
+  } else if (input.durationMinutes !== undefined) {
+    throw new NotificationValidationError('durationMinutes must be a positive number', 'durationMinutes');
+  } else {
+    endsAtMs = Date.parse(existing.endsAt);
+  }
+
+  if (!Number.isFinite(endsAtMs) || endsAtMs <= startsAtMs) {
+    throw new NotificationValidationError('endsAt must be after startsAt', 'endsAt');
+  }
+
+  const match = input.match !== undefined ? normalizeSilenceMatch(input.match) : existing.match;
+
+  const updated: AlertSilence = {
+    id: existing.id,
+    name,
+    ...(reason !== undefined ? { reason } : {}),
+    ...(existing.createdBy !== undefined ? { createdBy: existing.createdBy } : {}),
+    match,
+    startsAt: new Date(startsAtMs).toISOString(),
+    endsAt: new Date(endsAtMs).toISOString(),
+    createdAt: existing.createdAt,
+  };
+
+  notificationStore.silences[idx] = updated;
+  notificationStore.persist();
+  return updated;
 }
 
 export function deleteSilence(silenceId: string): boolean {

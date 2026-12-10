@@ -559,6 +559,22 @@ export const LogsPage: React.FC = () => {
                         ? { variant: 'system' as const, label: 'SYSTEM' }
                         : { variant: 'neutral' as const, label: srcLower.toUpperCase() };
                 const attrs = (log.attributes ?? {}) as Record<string, unknown>;
+                const httpMethod = attrs.method ?? attrs['http.method'];
+                const httpPath =
+                  attrs.path ?? attrs['http.route'] ?? attrs['http.target'] ?? attrs.url;
+                const httpStatus = attrs.status ?? attrs.statusCode ?? attrs['http.status_code'];
+                const httpDuration = attrs.durationMs ?? attrs.latencyMs ?? attrs.duration_ms;
+                const hasHttpSummary =
+                  httpMethod !== undefined || httpPath !== undefined || httpStatus !== undefined;
+                const httpStatusNum = Number(httpStatus);
+                const httpStatusCls =
+                  !Number.isNaN(httpStatusNum) && httpStatusNum >= 500
+                    ? 'border-rose-500/40 bg-rose-500/15 text-rose-300'
+                    : !Number.isNaN(httpStatusNum) && httpStatusNum >= 400
+                      ? 'border-amber-500/40 bg-amber-500/15 text-amber-300'
+                      : !Number.isNaN(httpStatusNum) && httpStatusNum >= 200 && httpStatusNum < 300
+                        ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                        : 'border-cyan-500/40 bg-cyan-500/15 text-cyan-300';
                 const stackTrace =
                   (typeof attrs['exception.stacktrace'] === 'string' &&
                     attrs['exception.stacktrace']) ||
@@ -587,6 +603,30 @@ export const LogsPage: React.FC = () => {
                       <span className="rounded bg-pg-hover px-1.5 py-0.5 font-mono text-[11px] text-pg-text">
                         {log.service}
                       </span>
+                      {hasHttpSummary && (
+                        <span className="inline-flex shrink-0 items-center gap-1.5 rounded border border-pg-border bg-pg-bg px-1.5 py-0.5 font-mono text-[10px]">
+                          {httpMethod !== undefined && (
+                            <span className="font-semibold text-pg-text">
+                              {String(httpMethod).toUpperCase()}
+                            </span>
+                          )}
+                          {httpPath !== undefined && (
+                            <span className="max-w-[180px] truncate text-cyan-300">
+                              {String(httpPath)}
+                            </span>
+                          )}
+                          {httpStatus !== undefined && httpStatus !== '' && (
+                            <span className={`rounded border px-1 font-semibold ${httpStatusCls}`}>
+                              {String(httpStatus)}
+                            </span>
+                          )}
+                          {httpDuration !== undefined && httpDuration !== '' && (
+                            <span className="text-pg-muted tabular-nums">
+                              {String(httpDuration)}ms
+                            </span>
+                          )}
+                        </span>
+                      )}
                       <span className="min-w-0 flex-1 truncate font-mono text-pg-text">
                         {log.message}
                       </span>

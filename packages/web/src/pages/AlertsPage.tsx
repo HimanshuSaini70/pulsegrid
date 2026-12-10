@@ -124,7 +124,9 @@ export const AlertsPage: React.FC = () => {
   const [policyModal, setPolicyModal] = useState<{
     policy?: NotificationPolicy | null;
   } | null>(null);
-  const [silenceModalOpen, setSilenceModalOpen] = useState(false);
+  const [silenceModal, setSilenceModal] = useState<{
+    silence?: SilenceRule | null;
+  } | null>(null);
 
   const setTab = (tab: AlertsTab) => {
     const next = new URLSearchParams(searchParams);
@@ -429,6 +431,21 @@ export const AlertsPage: React.FC = () => {
     }
   };
 
+  const handleExtendSilence = async (sil: SilenceRule, minutes = 60) => {
+    setBusyId(sil.id);
+    try {
+      const baseTime = Math.max(Date.now(), new Date(sil.endsAt).getTime() || Date.now());
+      const nextEndsAt = new Date(baseTime + minutes * 60_000).toISOString();
+      await api.updateSilence(sil.id, { endsAt: nextEndsAt });
+      await loadAll();
+      showToast(true, `Extended silence "${sil.name}" by +1h.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to extend silence');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   const activeRca = rca ?? overview?.rcaSummary ?? null;
   const remediations = activeRca?.remediations ?? [];
   const remediationCode =
@@ -485,7 +502,7 @@ export const AlertsPage: React.FC = () => {
 
           <button
             type="button"
-            onClick={() => setSilenceModalOpen(true)}
+            onClick={() => setSilenceModal({ silence: null })}
             className="inline-flex items-center gap-1.5 rounded-lg border border-violet-500/40 bg-violet-500/10 px-3 py-1.5 text-xs font-medium text-violet-300 hover:bg-violet-500/20 cursor-pointer"
           >
             <BellOff className="h-3.5 w-3.5" />
@@ -1401,7 +1418,7 @@ export const AlertsPage: React.FC = () => {
             </div>
             <button
               type="button"
-              onClick={() => setSilenceModalOpen(true)}
+              onClick={() => setSilenceModal({ silence: null })}
               className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3.5 py-2 text-xs font-semibold text-zinc-950 hover:bg-emerald-400 cursor-pointer"
             >
               <Plus className="h-3.5 w-3.5" />
@@ -1469,15 +1486,37 @@ export const AlertsPage: React.FC = () => {
                             {cd.label}
                           </td>
                           <td className="px-4 py-3 text-right">
-                            <button
-                              type="button"
-                              disabled={busyId === sil.id}
-                              onClick={() => handleDeleteSilence(sil)}
-                              className="inline-flex items-center gap-1 rounded-lg border border-rose-500/35 bg-rose-500/10 px-2.5 py-1 text-[11px] text-rose-300 hover:bg-rose-500/20 cursor-pointer"
-                            >
-                              <Trash2 className="h-3 w-3" />
-                              <span>{cd.expired ? 'Delete' : 'Expire'}</span>
-                            </button>
+                            <div className="inline-flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                disabled={busyId === sil.id}
+                                onClick={() => void handleExtendSilence(sil, 60)}
+                                title="Extend silence by 1 hour"
+                                className="inline-flex items-center gap-1 rounded-lg border border-violet-500/35 bg-violet-500/10 px-2.5 py-1 text-[11px] text-violet-300 hover:bg-violet-500/20 disabled:opacity-50 cursor-pointer"
+                              >
+                                <Plus className="h-3 w-3" />
+                                <span>Extend +1h</span>
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busyId === sil.id}
+                                onClick={() => setSilenceModal({ silence: sil })}
+                                title="Edit silence"
+                                className="inline-flex items-center gap-1 rounded-lg border border-pg-border-strong bg-pg-bg px-2.5 py-1 text-[11px] text-pg-text hover:bg-pg-hover cursor-pointer"
+                              >
+                                <Edit3 className="h-3 w-3" />
+                                <span>Edit</span>
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busyId === sil.id}
+                                onClick={() => handleDeleteSilence(sil)}
+                                className="inline-flex items-center gap-1 rounded-lg border border-rose-500/35 bg-rose-500/10 px-2.5 py-1 text-[11px] text-rose-300 hover:bg-rose-500/20 cursor-pointer"
+                              >
+                                <Trash2 className="h-3 w-3" />
+                                <span>{cd.expired ? 'Delete' : 'Expire'}</span>
+                              </button>
+                            </div>
                           </td>
                         </tr>
                       );
@@ -1662,11 +1701,12 @@ export const AlertsPage: React.FC = () => {
         />
       )}
 
-      {silenceModalOpen && (
+      {silenceModal && (
         <SilenceModal
           knownServices={knownServices}
           rules={rules}
-          onClose={() => setSilenceModalOpen(false)}
+          initialSilence={silenceModal.silence}
+          onClose={() => setSilenceModal(null)}
           onSaved={loadAll}
         />
       )}

@@ -7,11 +7,14 @@ import {
   BookOpen,
   Bot,
   Database,
+  Globe,
   Layers,
+  LayoutGrid,
   Search,
   Server,
   ShieldAlert,
   Sliders,
+  Sparkles,
   Terminal,
 } from 'lucide-react';
 import { CodeBlock } from '../components/CodeBlock';
@@ -50,6 +53,12 @@ const MCP_TOOLS_REFERENCE = [
   { name: 'list_notification_channels', args: '{}', desc: 'List configured notification channels (masked secrets) and delivery stats' },
   { name: 'send_test_notification', args: '{ "channelId": "ch-..." }', desc: 'Trigger a live test notification delivery to verify channel credentials' },
   { name: 'create_silence', args: '{ "name": "Deploy window", "service": "shoplite-api", "durationMinutes": 60 }', desc: 'Create a maintenance silence suppressing outbound alert notifications' },
+  { name: 'list_dashboards', args: '{}', desc: 'List all built-in and custom PulseGrid observability dashboards and panel counts' },
+  { name: 'query_timeseries', args: '{ "metric": "service.rps", "range": "1h", "agg": "avg" }', desc: 'Query 10s-resolution TSDB metrics with label filters, grouping, and aggregation' },
+  { name: 'create_dashboard', args: '{ "name": "Checkout RED", "panels": [...] }', desc: 'Create a custom TSDB dashboard with line, area, bar, or stat panels (dashboards:write)' },
+  { name: 'create_alert_rule', args: '{ "name": "High 5xx Rate", "service": "shoplite-api", "metric": "errorRate", "threshold": 5 }', desc: 'Create a new alert rule with hysteresis and severity routing (alerts:write)' },
+  { name: 'create_uptime_monitor', args: '{ "name": "API Healthz", "url": "https://api.example.com/healthz", "intervalSec": 30 }', desc: 'Provision a synthetic HTTP uptime monitor with status/latency assertions (uptime:write)' },
+  { name: 'create_slo', args: '{ "name": "API 99.9% Availability", "service": "shoplite-api", "targetPercent": 99.9 }', desc: 'Define an availability or latency SLO with multi-window burn-rate tracking (slos:write)' },
 ];
 
 export const DocsPage: React.FC = () => {
@@ -67,6 +76,29 @@ export const DocsPage: React.FC = () => {
         icon: Terminal,
         content: (
           <div className="space-y-5">
+            <div className="flex flex-col gap-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-4 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <div className="font-mono text-[11px] font-semibold uppercase tracking-wider text-emerald-400">
+                  1-Command Quick Connect
+                </div>
+                <p className="mt-1 text-xs leading-relaxed text-zinc-300">
+                  Want to instrument Node.js, Python, Go, Java, Kubernetes, Docker, or PostgreSQL &amp;
+                  Redis without editing YAML? Open the interactive{' '}
+                  <strong className="text-white">Quick Connect Wizard</strong> at{' '}
+                  <code className="rounded bg-white/[0.06] px-1.5 py-0.5 font-mono text-cyan-300">
+                    /console/integrations
+                  </code>{' '}
+                  for an auto-filled live endpoint and 1-click telemetry verification.
+                </p>
+              </div>
+              <Link
+                to="/console/integrations"
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-emerald-400"
+              >
+                <span>Open Quick Connect</span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </Link>
+            </div>
             <p className="text-sm leading-relaxed text-zinc-300">
               PulseGrid runs seamlessly on a single developer laptop or across multi-region
               Kubernetes clusters. Choose the deployment mode that fits your environment.
@@ -567,19 +599,23 @@ alertmanager:
         id: 'mcp-ai-agents',
         number: '09',
         title: 'MCP Server for AI Agents',
-        summary: 'Copyable JSON configs for Antigravity, Claude Desktop, Cursor, and Windsurf + complete 22-tool reference.',
-        keywords: ['mcp', 'ai', 'agent', 'antigravity', 'claude', 'cursor', 'windsurf', 'tools', 'notifications', 'silence'],
+        summary: 'Copyable JSON configs for Antigravity, Claude Desktop, Cursor, and Windsurf + complete 28-tool reference.',
+        keywords: ['mcp', 'ai', 'agent', 'antigravity', 'claude', 'cursor', 'windsurf', 'tools', 'notifications', 'silence', 'dashboards', 'timeseries', 'create_dashboard', 'create_alert_rule', 'create_uptime_monitor', 'create_slo'],
         icon: Bot,
         content: (
           <div className="space-y-5">
             <p className="text-sm leading-relaxed text-zinc-300">
-              PulseGrid ships a dedicated Model Context Protocol (MCP) server exposing 22 live
-              observability &amp; notification tools — including{' '}
-              <code className="text-cyan-300">list_notification_channels</code>,{' '}
-              <code className="text-cyan-300">send_test_notification</code>, and{' '}
-              <code className="text-cyan-300">create_silence</code> — so AI coding &amp; SRE
+              PulseGrid ships a dedicated Model Context Protocol (MCP) server exposing 28 live
+              observability, dashboard, alerting &amp; action tools — including{' '}
+              <code className="text-cyan-300">list_dashboards</code>,{' '}
+              <code className="text-cyan-300">query_timeseries</code>,{' '}
+              <code className="text-cyan-300">create_dashboard</code>,{' '}
+              <code className="text-cyan-300">create_alert_rule</code>,{' '}
+              <code className="text-cyan-300">create_uptime_monitor</code>, and{' '}
+              <code className="text-cyan-300">create_slo</code> — so AI coding &amp; SRE
               agents can query metrics, inspect traces, read correlated logs, triage alerts,
-              silence maintenance windows, and execute causal RCA directly.
+              silence maintenance windows, provision observability resources, and execute causal
+              RCA directly.
             </p>
             <CodeBlock
               title="Antigravity / Claude Desktop / Cursor / Windsurf MCP Config (mcp_config.json)"
@@ -622,6 +658,233 @@ alertmanager:
                 </tbody>
               </table>
             </div>
+          </div>
+        ),
+      },
+      {
+        id: 'dashboards',
+        number: '10',
+        title: 'Custom & Prebuilt Dashboards',
+        summary: 'Built-in Service Overview and Kubernetes Cluster dashboards, TSDB metric catalog queries, template variables, and JSON import/export.',
+        keywords: ['dashboards', 'prebuilt', 'custom', 'tsdb', 'widgets', 'charts', 'variables', 'prometheus', 'grafana', 'export'],
+        icon: LayoutGrid,
+        content: (
+          <div className="space-y-5">
+            <p className="text-sm leading-relaxed text-zinc-300">
+              PulseGrid includes a built-in 10s-resolution TSDB engine backing prebuilt{' '}
+              <strong className="text-white">Service Overview</strong> and{' '}
+              <strong className="text-white">Kubernetes Cluster</strong> dashboards alongside
+              fully customizable user dashboards at{' '}
+              <code className="rounded bg-white/[0.06] px-1.5 py-0.5 font-mono text-cyan-300">
+                /console/dashboards
+              </code>
+              .
+            </p>
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+              <div className="rounded-lg border border-white/[0.08] bg-pg-bg p-4">
+                <h4 className="font-mono text-xs font-semibold text-emerald-400">
+                  Prebuilt System Dashboards
+                </h4>
+                <p className="mt-2 text-xs leading-relaxed text-zinc-400">
+                  Open <code className="text-cyan-300">builtin-service-overview</code> for RED
+                  throughput, P95 latency, error rate, and top endpoints, or{' '}
+                  <code className="text-cyan-300">builtin-k8s-cluster</code> for node CPU/memory,
+                  pod restarts, and namespace capacity.
+                </p>
+              </div>
+              <div className="rounded-lg border border-white/[0.08] bg-pg-bg p-4">
+                <h4 className="font-mono text-xs font-semibold text-cyan-400">
+                  Interactive Variables &amp; Panel Builder
+                </h4>
+                <p className="mt-2 text-xs leading-relaxed text-zinc-400">
+                  Filter panels dynamically by <code className="text-emerald-300">$service</code>,{' '}
+                  <code className="text-emerald-300">$namespace</code>, or time range (5m to 6h),
+                  clone built-in dashboards, add line/area/bar/stat panels, and export/import
+                  portable dashboard JSON.
+                </p>
+              </div>
+            </div>
+            <CodeBlock
+              title="Query TSDB Metrics via REST API"
+              language="bash"
+              code={`curl -s -X POST http://localhost:4101/api/dashboards/query \\
+  -H "Content-Type: application/json" \\
+  -d '{"metric":"service.p95_ms","range":"1h","agg":"avg","groupBy":["service"]}' | jq .`}
+            />
+          </div>
+        ),
+      },
+      {
+        id: 'ai-sre-copilot',
+        number: '11',
+        title: 'AI SRE Copilot',
+        summary: 'Natural-language incident investigation & scoped action automation with Read-Only, Plan (Approval-Gated), and Action modes + AI Action Audit Log.',
+        keywords: ['ai', 'copilot', 'ollama', 'openai', 'gemini', 'qwen3', 'llm', 'readonly', 'plan', 'action', 'approval', 'scopes', 'audit', 'denylist', 'maxActionsPerTurn', 'mcp', 'ask ai'],
+        icon: Sparkles,
+        content: (
+          <div className="space-y-5">
+            <p className="text-sm leading-relaxed text-zinc-300">
+              The PulseGrid AI SRE Copilot streams tool-augmented answers and controlled remediation
+              actions in{' '}
+              <code className="rounded bg-white/[0.06] px-1.5 py-0.5 font-mono text-cyan-300">
+                /console/ai
+              </code>{' '}
+              and via the floating <strong className="text-white">Ask AI</strong> drawer across
+              every console page — including one-click investigation buttons on Kubernetes Pods and
+              Alert Incidents.
+            </p>
+
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+              <div className="rounded-lg border border-white/[0.08] bg-pg-bg p-4 space-y-1.5">
+                <h4 className="font-mono text-xs font-semibold text-emerald-400">
+                  1. Read-Only (Default)
+                </h4>
+                <p className="text-xs leading-relaxed text-zinc-400">
+                  Zero mutations permitted. The copilot can only run read-only MCP queries (metrics,
+                  logs, traces, pod status, alerts, RCA, dashboards).
+                </p>
+              </div>
+              <div className="rounded-lg border border-white/[0.08] bg-pg-bg p-4 space-y-1.5">
+                <h4 className="font-mono text-xs font-semibold text-amber-400">
+                  2. Plan (Approval-Gated)
+                </h4>
+                <p className="text-xs leading-relaxed text-zinc-400">
+                  Proposes structured write actions (e.g., create dashboard, alert rule, silence, or
+                  SLO) as reviewable cards requiring explicit human <strong className="text-white">Approve</strong>{' '}
+                  or <strong className="text-white">Reject</strong> before execution.
+                </p>
+              </div>
+              <div className="rounded-lg border border-white/[0.08] bg-pg-bg p-4 space-y-1.5">
+                <h4 className="font-mono text-xs font-semibold text-cyan-400">
+                  3. Action (Scoped Auto-Run)
+                </h4>
+                <p className="text-xs leading-relaxed text-zinc-400">
+                  Automatically executes write tools strictly within enabled permission scopes up to{' '}
+                  <code className="text-cyan-300">maxActionsPerTurn</code> per conversation turn.
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+              <div className="rounded-lg border border-white/[0.08] bg-pg-bg p-4 space-y-2">
+                <h4 className="font-mono text-xs font-semibold text-emerald-400">
+                  Granular Permission Scopes &amp; Turn Caps
+                </h4>
+                <p className="text-xs leading-relaxed text-zinc-400">
+                  Enable only the write scopes your team trusts:{' '}
+                  <code className="text-cyan-300">dashboards:write</code>,{' '}
+                  <code className="text-cyan-300">alerts:write</code>,{' '}
+                  <code className="text-cyan-300">silences:write</code>,{' '}
+                  <code className="text-cyan-300">uptime:write</code>,{' '}
+                  <code className="text-cyan-300">slos:write</code>, and{' '}
+                  <code className="text-cyan-300">modules:write</code>. Combine with{' '}
+                  <code className="text-amber-300">maxActionsPerTurn</code> (default{' '}
+                  <code className="text-white">3</code>) to bound autonomous tool chains.
+                </p>
+              </div>
+              <div className="rounded-lg border border-white/[0.08] bg-pg-bg p-4 space-y-2">
+                <h4 className="font-mono text-xs font-semibold text-rose-400">
+                  Hard Denylist &amp; AI Action Audit Log
+                </h4>
+                <p className="text-xs leading-relaxed text-zinc-400">
+                  Destructive operations (deleting rules/dashboards/channels, rotating secrets,
+                  modifying notification credentials, or shell execution) are enforced on a{' '}
+                  <strong className="text-white">hard denylist</strong> and can never be invoked by
+                  the LLM. Every proposed, approved, rejected, and auto-executed action is recorded
+                  in the immutable <strong className="text-white">AI Action Audit Log</strong>{' '}
+                  (<code className="text-cyan-300">GET /api/ai/audit</code>).
+                </p>
+              </div>
+            </div>
+
+            <CodeBlock
+              title="Local Ollama Quickstart &amp; Scoped Mode Configuration"
+              language="bash"
+              code={`# 1. Pull the recommended compact tool-calling model
+ollama pull qwen3:4b-instruct-2507-q4_K_M
+
+# 2. Ensure Ollama is listening on http://localhost:11434
+ollama serve
+
+# 3. Configure provider, mode (readonly | plan | action), scopes & maxActionsPerTurn:
+curl -X PUT http://localhost:4101/api/ai/settings \\
+  -H "Content-Type: application/json" \\
+  -d '{
+    "provider": "ollama",
+    "baseUrl": "http://localhost:11434",
+    "model": "qwen3:4b-instruct-2507-q4_K_M",
+    "mode": "plan",
+    "allowedScopes": ["dashboards:write", "alerts:write", "silences:write", "uptime:write", "slos:write"],
+    "maxActionsPerTurn": 3
+  }'`}
+            />
+            <CodeBlock
+              title="OpenAI / Gemini OpenAI-Compatible Endpoint Setup"
+              language="json"
+              code={`// OpenAI (Plan Mode — approval-gated actions)
+{
+  "provider": "openai",
+  "baseUrl": "https://api.openai.com/v1",
+  "model": "gpt-4o-mini",
+  "apiKey": "sk-...",
+  "mode": "plan",
+  "allowedScopes": ["dashboards:write", "alerts:write", "silences:write"],
+  "maxActionsPerTurn": 3
+}
+
+// Google Gemini (OpenAI-compatible endpoint)
+{
+  "provider": "openai",
+  "baseUrl": "https://generativelanguage.googleapis.com/v1beta/openai",
+  "model": "gemini-2.5-flash",
+  "apiKey": "AIza...",
+  "mode": "readonly"
+}`}
+            />
+          </div>
+        ),
+      },
+      {
+        id: 'advanced-uptime',
+        number: '12',
+        title: 'Advanced Uptime Monitoring',
+        summary: 'Configurable HTTP assertions, keyword checks, degraded latency thresholds, custom secret headers, TLS expiry alerts, and pause/resume.',
+        keywords: ['uptime', 'synthetic', 'blackbox', 'http', 'keyword', 'timeout', 'tls', 'ssl', 'headers', 'pause'],
+        icon: Globe,
+        content: (
+          <div className="space-y-5">
+            <p className="text-sm leading-relaxed text-zinc-300">
+              Synthetic monitors at{' '}
+              <code className="rounded bg-white/[0.06] px-1.5 py-0.5 font-mono text-cyan-300">
+                /console/uptime
+              </code>{' '}
+              support simple 4-field creation while hiding advanced assertions behind{' '}
+              <strong className="text-white">Advanced Settings</strong>. Click any monitor card to
+              open its latency sparkline, probe history, and edit/pause controls.
+            </p>
+            <CodeBlock
+              title="Create or Update an Advanced Synthetic Monitor"
+              language="json"
+              code={`{
+  "name": "Checkout Healthcheck",
+  "url": "https://api.example.com/healthz",
+  "method": "POST",
+  "intervalSec": 30,
+  "enabled": true,
+  "timeoutMs": 5000,
+  "expectedStatus": "200-299",
+  "degradedThresholdMs": 1200,
+  "keyword": "\\"status\\":\\"ok\\"",
+  "keywordMode": "contains",
+  "followRedirects": true,
+  "sslExpiryWarnDays": 14,
+  "headers": {
+    "Authorization": "Bearer \${env:SYNTHETIC_API_TOKEN}"
+  },
+  "body": "{\\"probe\\":\\"pulsegrid\\"}",
+  "tags": ["prod", "tier-1"]
+}`}
+            />
           </div>
         ),
       },
@@ -688,14 +951,14 @@ alertmanager:
                 type="text"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Filter 9 doc sections..."
+                placeholder={`Filter ${sections.length} doc sections...`}
                 className="w-full rounded-lg border border-white/10 bg-pg-surface py-2 pl-8 pr-3 text-xs text-zinc-100 placeholder-zinc-500 outline-none focus:border-emerald-500/50"
               />
             </div>
 
             <nav className="space-y-1 rounded-xl border border-white/[0.08] bg-pg-surface p-2">
               <div className="px-2.5 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
-                Table of Contents ({filteredSections.length}/9)
+                Table of Contents ({filteredSections.length}/{sections.length})
               </div>
               {filteredSections.map((sec) => {
                 const Icon = sec.icon;

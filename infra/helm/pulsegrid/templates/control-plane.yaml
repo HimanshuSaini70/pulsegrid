@@ -151,8 +151,27 @@ spec:
             {{- end }}
             - name: MCP_HEALTH_URL
               value: "http://{{ include "pulsegrid.fullname" . }}-mcp-server:{{ .Values.mcpServer.service.port }}/health"
+            - name: PULSEGRID_MCP_URL
+              value: "http://{{ include "pulsegrid.fullname" . }}-mcp-server:{{ .Values.mcpServer.service.port }}/mcp"
+            - name: PULSEGRID_AI_PROVIDER
+              value: {{ ternary (.Values.ai.provider | default "ollama") "none" .Values.ai.enabled | quote }}
+            - name: PULSEGRID_AI_BASE_URL
+              value: {{ .Values.ai.baseUrl | default "" | quote }}
+            - name: PULSEGRID_AI_MODEL
+              value: {{ .Values.ai.model | default "qwen3:4b-instruct-2507-q4_K_M" | quote }}
+            - name: PULSEGRID_AI_MODE
+              value: {{ .Values.ai.mode | default "plan" | quote }}
+            - name: PULSEGRID_AI_ALLOW_WRITE
+              value: {{ .Values.ai.allowWrite | default false | quote }}
+            {{- if .Values.ai.existingSecret }}
+            - name: PULSEGRID_AI_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.ai.existingSecret | quote }}
+                  key: {{ .Values.ai.apiKeySecretKey | default "apiKey" | quote }}
+            {{- end }}
             {{- range $k, $v := .Values.controlPlane.env }}
-            {{- if and (ne $k "PORT") (ne $k "DATA_DIR") (ne $k "BOOTSTRAP_CONFIG_PATH") (ne $k "WEB_DIST_DIR") (ne $k "CLUSTER_NAME") (ne $k "K8S_COLLECTOR") (ne $k "K8S_LOGS_ENABLED") (ne $k "PULSEGRID_API_TOKEN") (ne $k "MCP_HEALTH_URL") (or (not $.Values.publicUrl) (ne $k "PULSEGRID_PUBLIC_URL")) }}
+            {{- if and (ne $k "PORT") (ne $k "DATA_DIR") (ne $k "BOOTSTRAP_CONFIG_PATH") (ne $k "WEB_DIST_DIR") (ne $k "CLUSTER_NAME") (ne $k "K8S_COLLECTOR") (ne $k "K8S_LOGS_ENABLED") (ne $k "PULSEGRID_API_TOKEN") (ne $k "MCP_HEALTH_URL") (ne $k "PULSEGRID_MCP_URL") (ne $k "PULSEGRID_AI_PROVIDER") (ne $k "PULSEGRID_AI_BASE_URL") (ne $k "PULSEGRID_AI_MODEL") (ne $k "PULSEGRID_AI_MODE") (ne $k "PULSEGRID_AI_ALLOW_WRITE") (ne $k "PULSEGRID_AI_API_KEY") (or (not $.Values.publicUrl) (ne $k "PULSEGRID_PUBLIC_URL")) }}
             - name: {{ $k }}
               value: {{ $v | quote }}
             {{- end }}
