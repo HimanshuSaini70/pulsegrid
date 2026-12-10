@@ -1,0 +1,66 @@
+{{- if and .Values.mcpServer.enabled .Values.modules.mcp }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "pulsegrid.fullname" . }}-mcp-server
+  labels:
+    {{- include "pulsegrid.labels" . | nindent 4 }}
+    app.kubernetes.io/component: mcp-server
+spec:
+  replicas: {{ .Values.mcpServer.replicaCount }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ include "pulsegrid.name" . }}
+      app.kubernetes.io/component: mcp-server
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ include "pulsegrid.name" . }}
+        app.kubernetes.io/component: mcp-server
+    spec:
+      containers:
+        - name: mcp-server
+          image: "{{ .Values.mcpServer.image.repository }}:{{ .Values.mcpServer.image.tag }}"
+          imagePullPolicy: {{ .Values.mcpServer.image.pullPolicy }}
+          ports:
+            - name: mcp-http
+              containerPort: {{ .Values.mcpServer.service.port }}
+          env:
+            {{- range $k, $v := .Values.mcpServer.env }}
+            - name: {{ $k }}
+              value: {{ $v | quote }}
+            {{- end }}
+            - name: PULSEGRID_API_URL
+              value: "http://{{ include "pulsegrid.fullname" . }}-control-plane:{{ .Values.controlPlane.service.apiPort }}"
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: mcp-http
+            initialDelaySeconds: 10
+            periodSeconds: 15
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: mcp-http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          resources:
+            {{- toYaml .Values.mcpServer.resources | nindent 12 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "pulsegrid.fullname" . }}-mcp-server
+  labels:
+    {{- include "pulsegrid.labels" . | nindent 4 }}
+    app.kubernetes.io/component: mcp-server
+spec:
+  type: {{ .Values.mcpServer.service.type }}
+  selector:
+    app.kubernetes.io/name: {{ include "pulsegrid.name" . }}
+    app.kubernetes.io/component: mcp-server
+  ports:
+    - name: mcp-http
+      port: {{ .Values.mcpServer.service.port }}
+      targetPort: mcp-http
+{{- end }}

@@ -1,0 +1,22 @@
+# PulseGrid Lightweight Kubernetes Collector Profile (for kind / local K8s clusters)
+# Deploys only the OTel Collector Agent forwarding telemetry to the host PulseGrid gateway.
+
+controlPlane:
+  enabled: false
+
+mcpServer:
+  enabled: false
+
+integrations:
+  kubernetes: true
+
+otelCollector:
+  mode: deployment
+  memoryLimitMib: 200
+  resources:
+    requests:
+      cpu: 50m
+      memory: 96Mi
+    limits:
+      cpu: 200m
+      memory: 256Mi

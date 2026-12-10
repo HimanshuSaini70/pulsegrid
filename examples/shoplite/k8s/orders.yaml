@@ -1,0 +1,90 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: shoplite-orders
+  namespace: shoplite
+  labels:
+    app: shoplite-orders
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: shoplite-orders
+  template:
+    metadata:
+      labels:
+        app: shoplite-orders
+    spec:
+      containers:
+        - name: shoplite-orders
+          image: shoplite-app:1.0.0
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8081
+              name: http
+          env:
+            - name: SERVICE_ROLE
+              value: orders
+            - name: PORT
+              value: "8081"
+            - name: NODE_OPTIONS
+              value: "--max-old-space-size=128"
+            - name: OTEL_SERVICE_NAME
+              value: shoplite-orders
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: http://pulsegrid-otel-collector.pulsegrid-system.svc.cluster.local:4318
+            - name: K8S_POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: K8S_NAMESPACE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            - name: PGHOST
+              value: postgres
+            - name: PGPORT
+              value: "5432"
+            - name: PGUSER
+              value: shoplite
+            - name: PGPASSWORD
+              value: shoplite
+            - name: PGDATABASE
+              value: shoplite
+            - name: PAYMENT_FAILURE_RATE
+              value: "0.03"
+          resources:
+            requests:
+              cpu: 25m
+              memory: 96Mi
+            limits:
+              cpu: 300m
+              memory: 256Mi
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 8081
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8081
+            initialDelaySeconds: 15
+            periodSeconds: 10
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: shoplite-orders
+  namespace: shoplite
+  labels:
+    app: shoplite-orders
+spec:
+  type: ClusterIP
+  selector:
+    app: shoplite-orders
+  ports:
+    - name: http
+      port: 8081
+      targetPort: 8081

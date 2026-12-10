@@ -1,0 +1,60 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: shoplite-loadgen
+  namespace: shoplite
+  labels:
+    app: shoplite-loadgen
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: shoplite-loadgen
+  template:
+    metadata:
+      labels:
+        app: shoplite-loadgen
+    spec:
+      containers:
+        - name: loadgen
+          image: curlimages/curl:8.11.1
+          imagePullPolicy: IfNotPresent
+          command:
+            - /bin/sh
+            - -c
+            - |
+              API_URL="http://shoplite-api:8080"
+              echo "Waiting for shoplite-api..."
+              until curl -sf "$API_URL/healthz" >/dev/null 2>&1; do
+                sleep 2
+              done
+              echo "Starting ShopLite traffic generator (~2 req/s)..."
+              i=0
+              while true; do
+                i=$((i + 1))
+                pid=$(( (i % 12) + 1 ))
+                mod20=$(( i % 20 ))
+                mod10=$(( i % 10 ))
+                if [ "$mod20" -eq 0 ]; then
+                  curl -s -o /dev/null --max-time 5 "$API_URL/api/error" || true
+                elif [ "$mod10" -eq 0 ]; then
+                  curl -s -o /dev/null --max-time 5 "$API_URL/api/slow" || true
+                else
+                  case $(( i % 6 )) in
+                    0) curl -s -o /dev/null --max-time 5 "$API_URL/api/products" || true ;;
+                    1) curl -s -o /dev/null --max-time 5 "$API_URL/api/products/$pid" || true ;;
+                    2) curl -s -o /dev/null --max-time 5 "$API_URL/api/search?q=a" || true ;;
+                    3) curl -s -o /dev/null --max-time 5 "$API_URL/api/stats" || true ;;
+                    4) curl -s -o /dev/null --max-time 5 -X POST -H "Content-Type: application/json" -d "{\"productId\":$pid,\"quantity\":1,\"customerEmail\":\"loadgen@shoplite.local\"}" "$API_URL/api/orders" || true ;;
+                    5) curl -s -o /dev/null --max-time 5 "$API_URL/api/orders" || true ;;
+                  esac
+                fi
+                sleep 0.5
+              done
+          resources:
+            requests:
+              cpu: 5m
+              memory: 8Mi
+            limits:
+              cpu: 50m
+              memory: 32Mi

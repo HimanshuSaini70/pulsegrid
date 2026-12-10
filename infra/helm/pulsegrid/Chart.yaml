@@ -1,0 +1,16 @@
+apiVersion: v2
+name: pulsegrid
+description: Open-Source Enterprise Observability, SRE, Uptime, Alerting, and AI-Agent MCP Platform
+type: application
+version: 1.0.0
+appVersion: "1.0.0"
+keywords:
+  - observability
+  - opentelemetry
+  - prometheus
+  - grafana
+  - sre
+  - mcp
+home: https://github.com/pulsegrid/pulsegrid
+maintainers:
+  - name: PulseGrid Maintainers

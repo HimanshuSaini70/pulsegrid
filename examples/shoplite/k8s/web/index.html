@@ -1,0 +1,472 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ShopLite — PulseGrid Observability Storefront</title>
+  <style>
+    :root {
+      --bg: #0b1020;
+      --surface: #131a2e;
+      --surface-2: #1b2440;
+      --border: #263255;
+      --text: #e8edf8;
+      --muted: #93a1c6;
+      --accent: #6366f1;
+      --accent-hover: #818cf8;
+      --ok: #10b981;
+      --warn: #f59e0b;
+      --err: #ef4444;
+      --radius: 12px;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      background: radial-gradient(circle at top right, #182348 0%, var(--bg) 55%);
+      color: var(--text);
+      min-height: 100vh;
+    }
+    .container {
+      max-width: 1220px;
+      margin: 0 auto;
+      padding: 24px 20px 48px;
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 16px;
+      margin-bottom: 24px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .brand-logo {
+      width: 42px;
+      height: 42px;
+      border-radius: 10px;
+      background: linear-gradient(135deg, var(--accent), #06b6d4);
+      display: grid;
+      place-items: center;
+      font-size: 22px;
+      box-shadow: 0 8px 24px rgba(99, 102, 241, 0.35);
+    }
+    .brand h1 {
+      margin: 0;
+      font-size: 1.45rem;
+      letter-spacing: -0.02em;
+    }
+    .brand p {
+      margin: 2px 0 0;
+      color: var(--muted);
+      font-size: 0.86rem;
+    }
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+    button {
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      padding: 8px 14px;
+      border-radius: 8px;
+      font-size: 0.85rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    button:hover { border-color: var(--accent); transform: translateY(-1px); }
+    button:disabled { opacity: 0.55; cursor: not-allowed; transform: none; }
+    button.primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+    }
+    button.primary:hover { background: var(--accent-hover); }
+    button.warn { border-color: rgba(245, 158, 11, 0.45); color: #fbbf24; }
+    button.danger { border-color: rgba(239, 68, 68, 0.45); color: #f87171; }
+    .stats-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+      gap: 14px;
+      margin-bottom: 24px;
+    }
+    .stat-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px;
+    }
+    .stat-label {
+      color: var(--muted);
+      font-size: 0.78rem;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+    .stat-value {
+      margin-top: 6px;
+      font-size: 1.55rem;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+    }
+    .search-bar {
+      display: flex;
+      gap: 10px;
+      margin-bottom: 20px;
+      align-items: center;
+    }
+    .search-bar input {
+      flex: 1;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 11px 14px;
+      color: var(--text);
+      font-size: 0.95rem;
+      outline: none;
+    }
+    .search-bar input:focus { border-color: var(--accent); }
+    .section-title {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin: 26px 0 12px;
+    }
+    .section-title h2 {
+      margin: 0;
+      font-size: 1.1rem;
+    }
+    .muted { color: var(--muted); font-size: 0.85rem; }
+    .products-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+      gap: 16px;
+    }
+    .product-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      transition: border-color 0.15s ease;
+    }
+    .product-card:hover { border-color: #3b4b7a; }
+    .product-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 10px;
+    }
+    .product-emoji {
+      font-size: 1.75rem;
+      line-height: 1;
+      background: var(--surface-2);
+      border-radius: 10px;
+      padding: 8px;
+    }
+    .badge {
+      display: inline-block;
+      padding: 3px 8px;
+      border-radius: 999px;
+      font-size: 0.72rem;
+      font-weight: 600;
+      background: rgba(99, 102, 241, 0.18);
+      color: #a5b4fc;
+    }
+    .badge.ok { background: rgba(16, 185, 129, 0.16); color: #34d399; }
+    .badge.warn { background: rgba(245, 158, 11, 0.16); color: #fbbf24; }
+    .badge.err { background: rgba(239, 68, 68, 0.16); color: #f87171; }
+    .product-name { font-weight: 700; font-size: 1rem; margin: 0; }
+    .product-desc { color: var(--muted); font-size: 0.84rem; margin: 0; flex: 1; line-height: 1.4; }
+    .product-footer {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      padding-top: 8px;
+      border-top: 1px solid rgba(38, 50, 85, 0.7);
+    }
+    .price { font-size: 1.08rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+    .card-actions { display: flex; gap: 6px; }
+    .table-wrap {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      overflow-x: auto;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.88rem;
+    }
+    th, td {
+      text-align: left;
+      padding: 11px 14px;
+      border-bottom: 1px solid rgba(38, 50, 85, 0.6);
+    }
+    th {
+      color: var(--muted);
+      font-size: 0.76rem;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      background: rgba(27, 36, 64, 0.55);
+    }
+    tr:last-child td { border-bottom: none; }
+    .toast {
+      position: fixed;
+      right: 20px;
+      bottom: 20px;
+      max-width: 380px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-left: 4px solid var(--accent);
+      padding: 12px 16px;
+      border-radius: 10px;
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
+      font-size: 0.88rem;
+      z-index: 100;
+      display: none;
+    }
+    .toast.show { display: block; }
+    .toast.ok { border-left-color: var(--ok); }
+    .toast.err { border-left-color: var(--err); }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div class="brand">
+        <div class="brand-logo">🛒</div>
+        <div>
+          <h1>ShopLite Storefront</h1>
+          <p>Microservices Demo · Express · PostgreSQL · Redis · OpenTelemetry → PulseGrid</p>
+        </div>
+      </div>
+      <div class="toolbar">
+        <button id="btn-slow" class="warn" title="Run /api/slow (600-1200ms Postgres query)">⏱ Trigger Slow Query</button>
+        <button id="btn-error" class="danger" title="Run /api/error (~50% 500 error)">💥 Trigger Error</button>
+        <button id="btn-refresh">↻ Refresh</button>
+      </div>
+    </header>
+
+    <section class="stats-grid" id="stats-grid">
+      <div class="stat-card"><div class="stat-label">Total Revenue</div><div class="stat-value" id="stat-revenue">—</div></div>
+      <div class="stat-card"><div class="stat-label">Orders Placed</div><div class="stat-value" id="stat-orders">—</div></div>
+      <div class="stat-card"><div class="stat-label">Units Sold</div><div class="stat-value" id="stat-units">—</div></div>
+      <div class="stat-card"><div class="stat-label">Catalog Items</div><div class="stat-value" id="stat-products">—</div></div>
+    </section>
+
+    <div class="search-bar">
+      <input id="search-input" type="search" placeholder="Search products by name, category, or keyword (calls /api/search?q=)..." />
+      <button id="btn-clear-search">Clear</button>
+    </div>
+
+    <div class="section-title">
+      <h2>Products</h2>
+      <span class="muted" id="catalog-status">Loading catalog...</span>
+    </div>
+    <section class="products-grid" id="products-grid"></section>
+
+    <div class="section-title">
+      <h2>Recent Orders (Latest 20)</h2>
+      <span class="muted" id="orders-status">Auto-refreshes every 10s</span>
+    </div>
+    <section class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Order #</th>
+            <th>Product</th>
+            <th>Category</th>
+            <th>Qty</th>
+            <th>Total</th>
+            <th>Status</th>
+            <th>Time</th>
+          </tr>
+        </thead>
+        <tbody id="orders-tbody">
+          <tr><td colspan="7" class="muted">Loading orders...</td></tr>
+        </tbody>
+      </table>
+    </section>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script>
+    const fmtMoney = (cents) => '$' + (Number(cents || 0) / 100).toFixed(2);
+
+    function showToast(msg, type = 'ok') {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.className = 'toast show ' + type;
+      clearTimeout(window.__toastTimer);
+      window.__toastTimer = setTimeout(() => el.classList.remove('show'), 3600);
+    }
+
+    async function fetchJson(url, opts) {
+      const res = await fetch(url, opts);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.error || `HTTP ${res.status}`);
+      }
+      return data;
+    }
+
+    async function loadStats() {
+      try {
+        const s = await fetchJson('/api/stats');
+        document.getElementById('stat-revenue').textContent = fmtMoney(s.totalRevenueCents);
+        document.getElementById('stat-orders').textContent = String(s.orderCount ?? 0);
+        document.getElementById('stat-units').textContent = String(s.totalUnitsSold ?? 0);
+        document.getElementById('stat-products').textContent = String(s.productCount ?? 0);
+      } catch (err) {
+        console.error('Stats error', err);
+      }
+    }
+
+    function renderProducts(products) {
+      const grid = document.getElementById('products-grid');
+      document.getElementById('catalog-status').textContent = `${products.length} item(s)`;
+      if (!products.length) {
+        grid.innerHTML = '<div class="muted">No matching products found.</div>';
+        return;
+      }
+      grid.innerHTML = products.map((p) => {
+        const stockClass = p.stock <= 5 ? 'warn' : 'ok';
+        return `
+          <article class="product-card">
+            <div class="product-top">
+              <div class="product-emoji">${p.image_emoji || '📦'}</div>
+              <span class="badge">${escapeHtml(p.category)}</span>
+            </div>
+            <h3 class="product-name">${escapeHtml(p.name)}</h3>
+            <p class="product-desc">${escapeHtml(p.description)}</p>
+            <div><span class="badge ${stockClass}">Stock: ${p.stock}</span></div>
+            <div class="product-footer">
+              <span class="price">${fmtMoney(p.price_cents)}</span>
+              <div class="card-actions">
+                <button onclick="inspectProduct(${p.id})" title="Fetch via Redis cache-aside">Cache</button>
+                <button class="primary" onclick="placeOrder(${p.id}, '${escapeAttr(p.name)}', this)">Order</button>
+              </div>
+            </div>
+          </article>
+        `;
+      }).join('');
+    }
+
+    async function loadProducts(query = '') {
+      try {
+        const url = query ? `/api/search?q=${encodeURIComponent(query)}` : '/api/products';
+        const data = await fetchJson(url);
+        renderProducts(data.products || []);
+      } catch (err) {
+        showToast('Failed to load products: ' + err.message, 'err');
+      }
+    }
+
+    async function loadOrders() {
+      try {
+        const data = await fetchJson('/api/orders');
+        const orders = data.orders || [];
+        const tbody = document.getElementById('orders-tbody');
+        if (!orders.length) {
+          tbody.innerHTML = '<tr><td colspan="7" class="muted">No orders yet. Click Order on any product!</td></tr>';
+          return;
+        }
+        tbody.innerHTML = orders.map((o) => `
+          <tr>
+            <td>#${o.id}</td>
+            <td>${escapeHtml(o.product_name || ('Product #' + o.product_id))}</td>
+            <td><span class="badge">${escapeHtml(o.category || '—')}</span></td>
+            <td>${o.quantity}</td>
+            <td>${fmtMoney(o.total_cents)}</td>
+            <td><span class="badge ok">${escapeHtml(o.status)}</span></td>
+            <td class="muted">${new Date(o.created_at).toLocaleTimeString()}</td>
+          </tr>
+        `).join('');
+      } catch (err) {
+        console.error('Orders error', err);
+      }
+    }
+
+    window.inspectProduct = async (id) => {
+      try {
+        const data = await fetchJson(`/api/products/${id}`);
+        showToast(`Product #${id}: ${data.product.name} (${data.cached ? 'Redis HIT' : 'Postgres MISS → Cached'})`, 'ok');
+      } catch (err) {
+        showToast('Lookup failed: ' + err.message, 'err');
+      }
+    };
+
+    window.placeOrder = async (productId, name, btn) => {
+      btn.disabled = true;
+      try {
+        const res = await fetchJson('/api/orders', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ productId, quantity: 1, customerEmail: 'demo@shoplite.local' })
+        });
+        const extra = res.restocked ? ' (auto-restocked!)' : '';
+        showToast(`Order #${res.order.id} confirmed for ${name}${extra}`, 'ok');
+        await Promise.all([loadStats(), loadProducts(document.getElementById('search-input').value.trim()), loadOrders()]);
+      } catch (err) {
+        showToast(`Order failed: ${err.message}`, 'err');
+      } finally {
+        btn.disabled = false;
+      }
+    };
+
+    function escapeHtml(s) {
+      return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    }
+    function escapeAttr(s) {
+      return String(s ?? '').replace(/['"\\]/g, '');
+    }
+
+    let searchTimer = null;
+    document.getElementById('search-input').addEventListener('input', (e) => {
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(() => loadProducts(e.target.value.trim()), 200);
+    });
+    document.getElementById('btn-clear-search').addEventListener('click', () => {
+      document.getElementById('search-input').value = '';
+      loadProducts('');
+    });
+    document.getElementById('btn-refresh').addEventListener('click', refreshAll);
+    document.getElementById('btn-slow').addEventListener('click', async () => {
+      try {
+        const res = await fetchJson('/api/slow');
+        showToast(`Slow query finished in ${res.elapsedMs}ms`, 'ok');
+      } catch (err) {
+        showToast('Slow query failed: ' + err.message, 'err');
+      }
+    });
+    document.getElementById('btn-error').addEventListener('click', async () => {
+      try {
+        const res = await fetchJson('/api/error');
+        showToast('Error endpoint returned 200: ' + res.message, 'ok');
+      } catch (err) {
+        showToast('Error endpoint triggered 500: ' + err.message, 'err');
+      }
+    });
+
+    async function refreshAll() {
+      const q = document.getElementById('search-input').value.trim();
+      await Promise.all([loadStats(), loadProducts(q), loadOrders()]);
+    }
+
+    refreshAll();
+    setInterval(refreshAll, 10000);
+  </script>
+</body>
+</html>

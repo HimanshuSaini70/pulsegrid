@@ -1,0 +1,110 @@
+groups:
+  - name: pulsegrid.slo.burnrate.alerts
+    rules:
+      - alert: SLOFastBurnRate
+        expr: |
+          slo:http_availability:burn_rate1h > 14.4
+          and
+          slo:http_availability:burn_rate5m > 14.4
+        for: 2m
+        labels:
+          severity: critical
+          category: slo
+        annotations:
+          summary: "SLO fast error budget burn detected for {{ $labels.job }}"
+          description: "Service {{ $labels.job }} is burning its 28d error budget at >14.4x over both 1h and 5m windows (current 5m burn: {{ $value | printf \"%.2f\" }}x)."
+
+      - alert: SLOSlowBurnRate
+        expr: |
+          slo:http_availability:burn_rate6h > 6
+          and
+          slo:http_availability:burn_rate30m > 6
+        for: 15m
+        labels:
+          severity: warning
+          category: slo
+        annotations:
+          summary: "SLO slow error budget burn detected for {{ $labels.job }}"
+          description: "Service {{ $labels.job }} is burning its 28d error budget at >6x over both 6h and 30m windows (current 30m burn: {{ $value | printf \"%.2f\" }}x)."
+
+  - name: pulsegrid.service.alerts
+    rules:
+      - alert: ServiceDown
+        expr: up == 0
+        for: 1m
+        labels:
+          severity: critical
+          category: availability
+        annotations:
+          summary: "Target {{ $labels.job }} ({{ $labels.instance }}) is down"
+          description: "Prometheus scrape target {{ $labels.instance }} for job {{ $labels.job }} has been unreachable for more than 1 minute."
+
+      - alert: HighErrorRate
+        expr: job:http_requests_error_rate:percentage > 5
+        for: 5m
+        labels:
+          severity: critical
+          category: apm
+        annotations:
+          summary: "High HTTP 5xx error rate on {{ $labels.job }}"
+          description: "HTTP 5xx error rate for {{ $labels.job }} has exceeded 5% for 5 minutes (current: {{ $value | printf \"%.2f\" }}%)."
+
+      - alert: HighLatency
+        expr: job:http_request_duration:p95 > 0.5
+        for: 5m
+        labels:
+          severity: warning
+          category: apm
+        annotations:
+          summary: "High P95 request latency on {{ $labels.job }}"
+          description: "P95 HTTP request latency for {{ $labels.job }} is above 500ms (current: {{ $value | printf \"%.3f\" }}s)."
+
+      - alert: HighCPUUsage
+        expr: instance:node_cpu:utilization > 85
+        for: 5m
+        labels:
+          severity: warning
+          category: infrastructure
+        annotations:
+          summary: "High CPU utilization on {{ $labels.instance }}"
+          description: "CPU utilization on {{ $labels.instance }} has been above 85% for 5 minutes (current: {{ $value | printf \"%.1f\" }}%)."
+
+      - alert: HighMemoryUsage
+        expr: instance:node_memory:utilization > 85
+        for: 5m
+        labels:
+          severity: warning
+          category: infrastructure
+        annotations:
+          summary: "High memory utilization on {{ $labels.instance }}"
+          description: "Memory utilization on {{ $labels.instance }} has been above 85% for 5 minutes (current: {{ $value | printf \"%.1f\" }}%)."
+
+      - alert: DiskSpaceLow
+        expr: instance:node_disk:utilization > 85
+        for: 10m
+        labels:
+          severity: warning
+          category: infrastructure
+        annotations:
+          summary: "Disk space running low on {{ $labels.instance }}"
+          description: "Root filesystem utilization on {{ $labels.instance }} is above 85% (current: {{ $value | printf \"%.1f\" }}%)."
+
+      - alert: RedisDown
+        expr: redis_up == 0
+        for: 1m
+        labels:
+          severity: critical
+          category: datastore
+        annotations:
+          summary: "Redis instance {{ $labels.instance }} is down"
+          description: "Redis exporter reports redis_up == 0 for {{ $labels.instance }} for over 1 minute."
+
+      - alert: UptimeProbeDown
+        expr: probe_success == 0
+        for: 1m
+        labels:
+          severity: critical
+          category: uptime
+        annotations:
+          summary: "Uptime probe failing for {{ $labels.instance }}"
+          description: "Blackbox exporter probe for {{ $labels.instance }} has failed for over 1 minute."

@@ -1,0 +1,100 @@
+nameOverride: ""
+fullnameOverride: ""
+
+# Toggleable PulseGrid Observability Modules
+modules:
+  metrics: true
+  logs: true
+  tracing: true
+  uptime: true
+  alerts: true
+  slo: true
+  mcp: true
+  ebpf: false
+  grafana: true
+  clickhouse: false
+
+# Built-in Stack Integrations
+integrations:
+  kubernetes: true
+  redis: false
+  postgresql: false
+  nginx: false
+  ebpfBeyla: false
+
+# OpenTelemetry Collector (DaemonSet for node/host metrics & logs, or Deployment)
+otelCollector:
+  enabled: true
+  mode: daemonset # daemonset | deployment
+  replicaCount: 1
+  memoryLimitMib: 400
+  gateway:
+    endpoint: ""
+  image:
+    repository: otel/opentelemetry-collector-contrib
+    tag: "0.114.0"
+    pullPolicy: IfNotPresent
+  ports:
+    otlpGrpc: 4317
+    otlpHttp: 4318
+    metrics: 8888
+    prometheusExporter: 8889
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+  serviceAccount:
+    create: true
+    name: ""
+
+# PulseGrid Control Plane (Backend API + OTLP Ingestion + Web UI)
+controlPlane:
+  enabled: true
+  replicaCount: 1
+  image:
+    repository: ghcr.io/pulsegrid/control-plane
+    tag: "1.0.0"
+    pullPolicy: IfNotPresent
+  service:
+    type: ClusterIP
+    apiPort: 4101
+    uiPort: 4100
+  env:
+    NODE_ENV: production
+    PORT: "4101"
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 1000m
+      memory: 1Gi
+  persistence:
+    enabled: true
+    size: 5Gi
+    storageClass: ""
+
+# PulseGrid AI-Agent MCP Server (Streamable HTTP + SSE)
+mcpServer:
+  enabled: true
+  replicaCount: 1
+  image:
+    repository: ghcr.io/pulsegrid/mcp-server
+    tag: "1.0.0"
+    pullPolicy: IfNotPresent
+  service:
+    type: ClusterIP
+    port: 4102
+  env:
+    NODE_ENV: production
+    MCP_PORT: "4102"
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi

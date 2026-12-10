@@ -1,0 +1,264 @@
+# PulseGrid
+
+[![CI](https://github.com/HimanshuSaini70/pulsegrid/actions/workflows/ci.yml/badge.svg)](https://github.com/HimanshuSaini70/pulsegrid/actions/workflows/ci.yml)
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
+
+**PulseGrid** is an open-source, modular enterprise observability, SRE, uptime, alerting, and AI-agent MCP platform. It unifies OpenTelemetry ingestion, host and container telemetry, distributed tracing, structured log exploration, multi-window SLO burn-rate alerting, synthetic uptime probing, and an AI-native Model Context Protocol (MCP) server into a single plug-and-play stack.
+
+---
+
+## Architecture
+
+```
+                         ┌──────────────────────────────────────────┐
+                         │       Applications / Hosts / K8s         │
+                         │   OTLP gRPC (:4317) / OTLP HTTP (:4318)  │
+                         └────────────────────┬─────────────────────┘
+                                              │
+                                              ▼
+                       ┌──────────────────────────────────────────────┐
+                       │      OpenTelemetry Collector Contrib         │
+                       │  (Core Always-On: hostmetrics + OTLP router) │
+                       └──┬──────────┬─────────────┬──────────────┬───┘
+                          │          │             │              │
+         ┌────────────────▼──┐  ┌────▼─────┐  ┌────▼─────┐  ┌─────▼──────────┐
+         │ PulseGrid Backend │  │Prometheus│  │  Tempo   │  │      Loki      │
+         │   (:4101 /v1/*)   │  │  (:9090) │  │ (:3200)  │  │    (:3100)     │
+         └────────┬──────────┘  └────┬─────┘  └────┬─────┘  └─────┬──────────┘
+                  │                  │             │              │
+        ┌─────────┴─────────┐        └──────┬──────┴──────────────┘
+        │                   │               ▼
+        ▼                   ▼        ┌──────────────┐
+┌───────────────┐   ┌──────────────┐ │   Grafana    │
+│ PulseGrid Web │   │  MCP Server  │ │   (:3005)    │
+│   UI (:4100)  │   │   (:4102)    │ └──────────────┘
+└───────────────┘   └──────┬───────┘
+                           │
+                           ▼
+             AI Agents (Antigravity, Claude, Cursor)
+```
+
+### Core Services & Ports
+
+| Component | Default Port | Description |
+| --- | --- | --- |
+| **PulseGrid Web UI** | `4100` | React control plane, topology map, trace waterfall, logs, SLOs, and MCP studio |
+| **PulseGrid Backend API** | `4101` | Control plane API, OTLP HTTP receiver (`/v1/*`), alert webhook receiver, and host collector |
+| **PulseGrid MCP Server** | `4102` | Streamable HTTP (`/mcp`) & stdio MCP server for AI-assisted incident triage and RCA |
+| **OTel Collector** | `4317` / `4318` | OpenTelemetry Collector Contrib (gRPC / HTTP) + internal metrics (`8888`, `8889`) |
+| **Prometheus** | `9090` | Time-series metrics, RED/USE recording rules, and multi-window SLO burn-rate rules |
+| **Node Exporter / cAdvisor** | `9100` / `8088` | Linux host & Docker container resource metrics |
+| **Loki / Promtail** | `3100` | Log aggregation and host log tailing |
+| **Tempo** | `3200` | Distributed trace storage with span metrics & service graphs |
+| **Blackbox Exporter** | `9115` | Synthetic HTTP/HTTPS/TCP/ICMP endpoint probing |
+| **Alertmanager** | `9093` | Alert routing and webhook delivery to PulseGrid (`/api/alerts/webhook`) |
+| **Grafana** | `3005` | Pre-provisioned dashboards (`admin` / `pulsegrid`) with TraceQL and trace-to-log linking |
+| **ClickHouse** | `8123` / `9000` | Optional high-cardinality columnar telemetry store |
+| **Redis + Redis Exporter** | `6379` / `9121` | Optional Redis cache and exporter metrics |
+
+---
+
+## Quickstart
+
+### 1. Local Development Mode
+
+Requires **Node.js >= 20**. Install dependencies and start the backend (`4101`), MCP server (`4102`), and web UI (`4100`):
+
+```bash
+npm install
+npm run dev
+```
+
+Open the PulseGrid Web UI at **http://localhost:4100**.
+
+### 2. Production Build & Start
+
+```bash
+npm run build
+npm run start
+```
+
+---
+
+## Toggleable Docker Compose Infrastructure
+
+PulseGrid uses **Docker Compose Profiles** in [`infra/docker-compose.yml`](infra/docker-compose.yml) so every observability module can be turned on or off independently. The core `otel-collector` service is always enabled.
+
+| Profile | Services Included | Purpose |
+| --- | --- | --- |
+| *(core)* | `otel-collector` | Always-on OTLP gRPC/HTTP router & hostmetrics collector |
+| `metrics` | `prometheus`, `node-exporter`, `cadvisor` | Metrics storage, RED/USE & SLO rules, host & container metrics |
+| `logs` | `loki`, `promtail` | Log aggregation and `/var/log` collection |
+| `tracing` | `tempo` | Distributed trace backend & service-graph metrics generator |
+| `uptime` | `blackbox-exporter` | HTTP/TCP/ICMP synthetic probes |
+| `alerts` | `alertmanager` | Alert routing to PulseGrid webhook |
+| `grafana` | `grafana` | Pre-provisioned USE, APM RED, and SRE SLO Burn Rate dashboards |
+| `clickhouse` | `clickhouse` | Columnar telemetry store |
+| `redis` | `redis`, `redis-exporter` | Redis monitoring stack |
+
+Start specific profiles directly:
+
+```bash
+docker compose -f infra/docker-compose.yml \
+  --profile metrics \
+  --profile logs \
+  --profile tracing \
+  --profile uptime \
+  --profile alerts \
+  up -d
+```
+
+Or generate the exact command for your currently enabled modules via the CLI:
+
+```bash
+$(node cli/pulsegrid.mjs compose-cmd)
+```
+
+### Pre-Provisioned Grafana Dashboards
+
+When running with `--profile grafana`, access Grafana at **http://localhost:3005** (`admin` / `pulsegrid`):
+
+- **PulseGrid — Infrastructure (USE Method)** (`infra/grafana/provisioning/dashboards/infrastructure-use.json`)
+- **PulseGrid — APM (RED & Traces)** (`infra/grafana/provisioning/dashboards/apm-red-traces.json`)
+- **PulseGrid — SRE & SLO Burn Rate** (`infra/grafana/provisioning/dashboards/sre-slo-burnrate.json`)
+
+---
+
+## Kubernetes Deployment (Helm)
+
+Deploy PulseGrid to Kubernetes using the Helm chart in [`infra/helm/pulsegrid/`](infra/helm/pulsegrid/Chart.yaml):
+
+```bash
+helm upgrade --install pulsegrid ./infra/helm/pulsegrid \
+  --namespace pulsegrid \
+  --create-namespace \
+  --set modules.metrics=true \
+  --set modules.logs=true \
+  --set modules.tracing=true \
+  --set modules.slo=true \
+  --set modules.mcp=true \
+  --set modules.grafana=true
+```
+
+All module and integration flags are configurable in [`infra/helm/pulsegrid/values.yaml`](infra/helm/pulsegrid/values.yaml).
+
+### Kubernetes / kind Integration
+
+For local **kind** (Kubernetes in Docker) clusters, deploy the lightweight OTel Collector Agent inside the cluster using [`infra/helm/pulsegrid/values-kind.yaml`](infra/helm/pulsegrid/values-kind.yaml) and forward all Kubernetes pod & kubelet telemetry to the host PulseGrid OTel Gateway:
+
+```
+App Pods -> OTel Collector Agent (:4318) -> Host Gateway (:4317) -> Backend/Tempo/Loki/Prometheus
+```
+
+1. **Install the PulseGrid OTel Collector Agent into `pulsegrid-system`:**
+
+```bash
+helm upgrade --install pulsegrid infra/helm/pulsegrid -n pulsegrid-system --create-namespace -f infra/helm/pulsegrid/values-kind.yaml --set otelCollector.gateway.endpoint=172.18.0.1:4317
+```
+
+2. **Point Kubernetes application pods to the in-cluster collector service:**
+
+```bash
+OTEL_EXPORTER_OTLP_ENDPOINT=http://pulsegrid-otel-collector.pulsegrid-system.svc.cluster.local:4318
+OTEL_SERVICE_NAME=<service>
+```
+
+3. **Explore the full end-to-end demo:** See [`examples/shoplite`](examples/shoplite) for a ready-to-run Kubernetes / kind microservice example pre-configured to emit OTLP traces, metrics, and logs through the PulseGrid collector agent.
+
+---
+
+## Universal Agent Installer
+
+Use [`infra/scripts/install-agent.sh`](infra/scripts/install-agent.sh) to bootstrap or preview collector/stack configurations for VMs, Docker, Kubernetes, Redis, or PostgreSQL:
+
+```bash
+# Preview VM OTel Collector agent config without executing
+./infra/scripts/install-agent.sh --target vm --endpoint http://localhost:4101 --modules metrics,logs,tracing --dry-run
+
+# Launch Docker Compose stack with selected modules
+./infra/scripts/install-agent.sh --target docker --modules metrics,logs,tracing,uptime,alerts,grafana
+
+# Deploy to Kubernetes via Helm
+./infra/scripts/install-agent.sh --target k8s --modules metrics,logs,tracing,slo,mcp
+```
+
+---
+
+## PulseGrid CLI (`cli/pulsegrid.mjs`)
+
+The CLI works seamlessly both **online** (talking to the PulseGrid Backend API at `PULSEGRID_API_URL`, default `http://localhost:4101`) and **offline** (reading/updating `data/config.json`).
+
+```bash
+# Show status, active modules, backend reachability, and compose command
+node cli/pulsegrid.mjs status
+
+# List all 10 modules with [ON]/[OFF] state
+node cli/pulsegrid.mjs list
+
+# Enable or disable any module (metrics, logs, tracing, uptime, alerts, slo, mcp, ebpf, grafana, clickhouse)
+node cli/pulsegrid.mjs enable grafana
+node cli/pulsegrid.mjs disable clickhouse
+
+# Print exact Docker Compose command for enabled modules
+node cli/pulsegrid.mjs compose-cmd
+
+# Print MCP client JSON configs (Antigravity, Claude Desktop, Cursor)
+node cli/pulsegrid.mjs mcp-config
+
+# Verify and summarize generated infrastructure configuration paths
+node cli/pulsegrid.mjs generate-configs
+```
+
+You can also invoke it via `npm run cli -- <command>`.
+
+---
+
+## OTLP Ingestion (`:4101/v1/*` & Collector `:4317` / `:4318`)
+
+PulseGrid accepts standard OpenTelemetry Protocol (OTLP) telemetry directly on the backend HTTP endpoints or via the OTel Collector:
+
+- **Direct OTLP HTTP (Backend `:4101`)**:
+  - `POST http://localhost:4101/v1/traces`
+  - `POST http://localhost:4101/v1/metrics`
+  - `POST http://localhost:4101/v1/logs`
+- **Via OpenTelemetry Collector**:
+  - `OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4317` (gRPC)
+  - `OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318` (HTTP)
+
+The OTel Collector fans out telemetry simultaneously to PulseGrid (`http://host.docker.internal:4101`), Prometheus (`:8889`), Tempo (`tempo:4317`), and Loki (`http://loki:3100/otlp`).
+
+---
+
+## AI-Agent MCP Integration
+
+PulseGrid's MCP server (`packages/mcp-server`) exposes observability, trace, log, SLO, alert, and root-cause analysis (RCA) tools over both **Streamable HTTP** (`http://localhost:4102/mcp`) and **stdio**.
+
+Run `node cli/pulsegrid.mjs mcp-config` to print ready-to-paste configurations for:
+
+### Antigravity / Cursor (Streamable HTTP)
+
+```json
+{
+  "mcpServers": {
+    "pulsegrid": {
+      "serverUrl": "http://localhost:4102/mcp"
+    }
+  }
+}
+```
+
+### Claude Desktop (stdio)
+
+```json
+{
+  "mcpServers": {
+    "pulsegrid": {
+      "command": "node",
+      "args": ["/path/to/pulsegrid/packages/mcp-server/dist/index.js", "--stdio"],
+      "env": {
+        "PULSEGRID_API_URL": "http://localhost:4101"
+      }
+    }
+  }
+}
+```

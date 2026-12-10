@@ -1,0 +1,118 @@
+{{- if .Values.controlPlane.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "pulsegrid.fullname" . }}-modules-config
+  labels:
+    {{- include "pulsegrid.labels" . | nindent 4 }}
+    app.kubernetes.io/component: control-plane
+data:
+  config.json: |
+    {
+      "modules": {
+        "metrics": {{ .Values.modules.metrics }},
+        "logs": {{ .Values.modules.logs }},
+        "tracing": {{ .Values.modules.tracing }},
+        "uptime": {{ .Values.modules.uptime }},
+        "alerts": {{ .Values.modules.alerts }},
+        "slo": {{ .Values.modules.slo }},
+        "mcp": {{ .Values.modules.mcp }},
+        "ebpf": {{ .Values.modules.ebpf }},
+        "grafana": {{ .Values.modules.grafana }},
+        "clickhouse": {{ .Values.modules.clickhouse }}
+      },
+      "integrations": {
+        "kubernetes": {{ .Values.integrations.kubernetes }},
+        "redis": {{ .Values.integrations.redis }},
+        "postgresql": {{ .Values.integrations.postgresql }},
+        "nginx": {{ .Values.integrations.nginx }},
+        "ebpfBeyla": {{ .Values.integrations.ebpfBeyla }}
+      }
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "pulsegrid.fullname" . }}-control-plane
+  labels:
+    {{- include "pulsegrid.labels" . | nindent 4 }}
+    app.kubernetes.io/component: control-plane
+spec:
+  replicas: {{ .Values.controlPlane.replicaCount }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ include "pulsegrid.name" . }}
+      app.kubernetes.io/component: control-plane
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ include "pulsegrid.name" . }}
+        app.kubernetes.io/component: control-plane
+    spec:
+      containers:
+        - name: control-plane
+          image: "{{ .Values.controlPlane.image.repository }}:{{ .Values.controlPlane.image.tag }}"
+          imagePullPolicy: {{ .Values.controlPlane.image.pullPolicy }}
+          ports:
+            - name: api
+              containerPort: {{ .Values.controlPlane.service.apiPort }}
+            - name: ui
+              containerPort: {{ .Values.controlPlane.service.uiPort }}
+          env:
+            {{- range $k, $v := .Values.controlPlane.env }}
+            - name: {{ $k }}
+              value: {{ $v | quote }}
+            {{- end }}
+            - name: PULSEGRID_MODULE_SLO
+              value: {{ .Values.modules.slo | quote }}
+            - name: PULSEGRID_MODULE_ALERTS
+              value: {{ .Values.modules.alerts | quote }}
+            - name: PULSEGRID_MODULE_UPTIME
+              value: {{ .Values.modules.uptime | quote }}
+            - name: PULSEGRID_MODULE_EBPF
+              value: {{ .Values.modules.ebpf | quote }}
+            - name: PULSEGRID_MODULE_CLICKHOUSE
+              value: {{ .Values.modules.clickhouse | quote }}
+          volumeMounts:
+            - name: modules-config
+              mountPath: /app/data/config.json
+              subPath: config.json
+          livenessProbe:
+            httpGet:
+              path: /api/health
+              port: api
+            initialDelaySeconds: 10
+            periodSeconds: 15
+          readinessProbe:
+            httpGet:
+              path: /api/health
+              port: api
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          resources:
+            {{- toYaml .Values.controlPlane.resources | nindent 12 }}
+      volumes:
+        - name: modules-config
+          configMap:
+            name: {{ include "pulsegrid.fullname" . }}-modules-config
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "pulsegrid.fullname" . }}-control-plane
+  labels:
+    {{- include "pulsegrid.labels" . | nindent 4 }}
+    app.kubernetes.io/component: control-plane
+spec:
+  type: {{ .Values.controlPlane.service.type }}
+  selector:
+    app.kubernetes.io/name: {{ include "pulsegrid.name" . }}
+    app.kubernetes.io/component: control-plane
+  ports:
+    - name: api
+      port: {{ .Values.controlPlane.service.apiPort }}
+      targetPort: api
+    - name: ui
+      port: {{ .Values.controlPlane.service.uiPort }}
+      targetPort: ui
+{{- end }}

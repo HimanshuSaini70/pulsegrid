@@ -1,0 +1,47 @@
+groups:
+  - name: pulsegrid.red.rules
+    interval: 15s
+    rules:
+      - record: job:http_requests:rate5m
+        expr: sum by (job) (rate(http_server_requests_total[5m]))
+
+      - record: job:http_requests_errors:rate5m
+        expr: sum by (job) (rate(http_server_requests_total{status=~"5.."}[5m]))
+
+      - record: job:http_requests_error_rate:percentage
+        expr: |
+          100 * (
+            job:http_requests_errors:rate5m
+            / clamp_min(job:http_requests:rate5m, 1e-9)
+          )
+
+      - record: job:http_request_duration:p95
+        expr: |
+          histogram_quantile(
+            0.95,
+            sum by (job, le) (rate(http_server_request_duration_seconds_bucket[5m]))
+          )
+
+  - name: pulsegrid.use.rules
+    interval: 15s
+    rules:
+      - record: instance:node_cpu:utilization
+        expr: |
+          100 * (
+            1 - avg by (instance) (rate(node_cpu_seconds_total{mode="idle"}[5m]))
+          )
+
+      - record: instance:node_memory:utilization
+        expr: |
+          100 * (
+            1 - (node_memory_MemAvailable_bytes / clamp_min(node_memory_MemTotal_bytes, 1))
+          )
+
+      - record: instance:node_disk:utilization
+        expr: |
+          100 * (
+            1 - (
+              node_filesystem_avail_bytes{mountpoint="/",fstype!="rootfs"}
+              / clamp_min(node_filesystem_size_bytes{mountpoint="/",fstype!="rootfs"}, 1)
+            )
+          )

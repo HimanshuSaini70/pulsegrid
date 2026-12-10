@@ -1,0 +1,253 @@
+{{- if .Values.otelCollector.enabled }}
+{{- $primaryExporter := ternary "otlp/gateway" "otlphttp/pulsegrid" (ne .Values.otelCollector.gateway.endpoint "") }}
+{{- $includeHostMetrics := and .Values.modules.metrics (not (and (eq .Values.otelCollector.mode "deployment") (ne .Values.otelCollector.gateway.endpoint ""))) }}
+{{- if .Values.otelCollector.serviceAccount.create }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ include "pulsegrid.otelCollectorServiceAccountName" . }}
+  labels:
+    {{- include "pulsegrid.labels" . | nindent 4 }}
+    app.kubernetes.io/component: otel-collector
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "pulsegrid.fullname" . }}-otel-collector
+  labels:
+    {{- include "pulsegrid.labels" . | nindent 4 }}
+    app.kubernetes.io/component: otel-collector
+rules:
+  - apiGroups: [""]
+    resources:
+      - pods
+      - namespaces
+      - nodes
+      - nodes/stats
+      - nodes/proxy
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["apps"]
+    resources:
+      - replicasets
+      - deployments
+      - statefulsets
+      - daemonsets
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["batch"]
+    resources:
+      - jobs
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "pulsegrid.fullname" . }}-otel-collector
+  labels:
+    {{- include "pulsegrid.labels" . | nindent 4 }}
+    app.kubernetes.io/component: otel-collector
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ include "pulsegrid.fullname" . }}-otel-collector
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "pulsegrid.otelCollectorServiceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+---
+{{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "pulsegrid.fullname" . }}-otel-config
+  labels:
+    {{- include "pulsegrid.labels" . | nindent 4 }}
+    app.kubernetes.io/component: otel-collector
+data:
+  otel-collector-config.yaml: |
+    extensions:
+      health_check:
+        endpoint: 0.0.0.0:13133
+    receivers:
+      otlp:
+        protocols:
+          grpc:
+            endpoint: 0.0.0.0:{{ .Values.otelCollector.ports.otlpGrpc }}
+          http:
+            endpoint: 0.0.0.0:{{ .Values.otelCollector.ports.otlpHttp }}
+      {{- if $includeHostMetrics }}
+      hostmetrics:
+        collection_interval: 15s
+        scrapers:
+          cpu: {}
+          memory: {}
+          disk: {}
+          network: {}
+          load: {}
+      {{- end }}
+      {{- if and .Values.modules.metrics .Values.integrations.kubernetes }}
+      kubeletstats:
+        collection_interval: 30s
+        auth_type: serviceAccount
+        endpoint: "https://${env:K8S_NODE_IP}:10250"
+        insecure_skip_verify: true
+      {{- end }}
+    processors:
+      memory_limiter:
+        check_interval: 1s
+        limit_mib: {{ .Values.otelCollector.memoryLimitMib }}
+        spike_limit_mib: {{ div .Values.otelCollector.memoryLimitMib 4 }}
+      {{- if .Values.integrations.kubernetes }}
+      k8sattributes:
+        auth_type: serviceAccount
+        passthrough: false
+        extract:
+          metadata:
+            - k8s.namespace.name
+            - k8s.pod.name
+            - k8s.deployment.name
+            - k8s.node.name
+        pod_association:
+          - sources:
+              - from: resource_attribute
+                name: k8s.pod.ip
+          - sources:
+              - from: connection
+      {{- end }}
+      resourcedetection:
+        detectors: [env, system]
+        timeout: 5s
+      batch:
+        timeout: 5s
+        send_batch_size: 1024
+    exporters:
+      {{- if .Values.otelCollector.gateway.endpoint }}
+      otlp/gateway:
+        endpoint: {{ .Values.otelCollector.gateway.endpoint | quote }}
+        tls:
+          insecure: true
+      {{- else }}
+      otlphttp/pulsegrid:
+        endpoint: http://{{ include "pulsegrid.fullname" . }}-control-plane:{{ .Values.controlPlane.service.apiPort }}
+        encoding: json
+        compression: none
+      {{- end }}
+      {{- if .Values.modules.metrics }}
+      prometheus:
+        endpoint: 0.0.0.0:{{ .Values.otelCollector.ports.prometheusExporter }}
+        namespace: pulsegrid
+      {{- end }}
+    service:
+      extensions: [health_check]
+      pipelines:
+        {{- if .Values.modules.tracing }}
+        traces:
+          receivers: [otlp]
+          processors: [memory_limiter, {{ if .Values.integrations.kubernetes }}k8sattributes, {{ end }}resourcedetection, batch]
+          exporters: [{{ $primaryExporter }}]
+        {{- end }}
+        {{- if .Values.modules.metrics }}
+        metrics:
+          receivers: [otlp{{ if $includeHostMetrics }}, hostmetrics{{ end }}{{ if .Values.integrations.kubernetes }}, kubeletstats{{ end }}]
+          processors: [memory_limiter, {{ if .Values.integrations.kubernetes }}k8sattributes, {{ end }}resourcedetection, batch]
+          exporters: [{{ $primaryExporter }}, prometheus]
+        {{- end }}
+        {{- if .Values.modules.logs }}
+        logs:
+          receivers: [otlp]
+          processors: [memory_limiter, {{ if .Values.integrations.kubernetes }}k8sattributes, {{ end }}resourcedetection, batch]
+          exporters: [{{ $primaryExporter }}]
+        {{- end }}
+---
+{{- if eq .Values.otelCollector.mode "daemonset" }}
+apiVersion: apps/v1
+kind: DaemonSet
+{{- else }}
+apiVersion: apps/v1
+kind: Deployment
+{{- end }}
+metadata:
+  name: {{ include "pulsegrid.fullname" . }}-otel-collector
+  labels:
+    {{- include "pulsegrid.labels" . | nindent 4 }}
+    app.kubernetes.io/component: otel-collector
+spec:
+  {{- if ne .Values.otelCollector.mode "daemonset" }}
+  replicas: {{ .Values.otelCollector.replicaCount }}
+  {{- end }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ include "pulsegrid.name" . }}
+      app.kubernetes.io/component: otel-collector
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ include "pulsegrid.name" . }}
+        app.kubernetes.io/component: otel-collector
+    spec:
+      serviceAccountName: {{ include "pulsegrid.otelCollectorServiceAccountName" . }}
+      containers:
+        - name: otel-collector
+          image: "{{ .Values.otelCollector.image.repository }}:{{ .Values.otelCollector.image.tag }}"
+          imagePullPolicy: {{ .Values.otelCollector.image.pullPolicy }}
+          args:
+            - "--config=/etc/otelcol-contrib/config.yaml"
+          {{- if .Values.integrations.kubernetes }}
+          env:
+            - name: K8S_NODE_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.hostIP
+          {{- end }}
+          ports:
+            - name: otlp-grpc
+              containerPort: {{ .Values.otelCollector.ports.otlpGrpc }}
+            - name: otlp-http
+              containerPort: {{ .Values.otelCollector.ports.otlpHttp }}
+            - name: metrics
+              containerPort: {{ .Values.otelCollector.ports.metrics }}
+            - name: prom-exporter
+              containerPort: {{ .Values.otelCollector.ports.prometheusExporter }}
+          volumeMounts:
+            - name: otel-config
+              mountPath: /etc/otelcol-contrib
+          resources:
+            {{- toYaml .Values.otelCollector.resources | nindent 12 }}
+          livenessProbe:
+            httpGet:
+              path: /
+              port: 13133
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 13133
+      volumes:
+        - name: otel-config
+          configMap:
+            name: {{ include "pulsegrid.fullname" . }}-otel-config
+            items:
+              - key: otel-collector-config.yaml
+                path: config.yaml
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "pulsegrid.fullname" . }}-otel-collector
+  labels:
+    {{- include "pulsegrid.labels" . | nindent 4 }}
+    app.kubernetes.io/component: otel-collector
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: {{ include "pulsegrid.name" . }}
+    app.kubernetes.io/component: otel-collector
+  ports:
+    - name: otlp-grpc
+      port: {{ .Values.otelCollector.ports.otlpGrpc }}
+      targetPort: otlp-grpc
+    - name: otlp-http
+      port: {{ .Values.otelCollector.ports.otlpHttp }}
+      targetPort: otlp-http
+    - name: prom-exporter
+      port: {{ .Values.otelCollector.ports.prometheusExporter }}
+      targetPort: prom-exporter
+{{- end }}
