@@ -1,7 +1,7 @@
 import React from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { ThemeProvider } from './theme/ThemeProvider';
-import { AuthGate } from './components/AuthGate';
+import { AuthGate, AuthProvider } from './components/AuthGate';
 import { PulseGridProvider } from './context/PulseGridContext';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { LandingPage } from './pages/LandingPage';
@@ -30,16 +30,32 @@ const RouteGuard: React.FC<{ children: React.ReactNode }> = ({ children }) => {
 export const App: React.FC = () => {
   return (
     <ThemeProvider>
-      <AuthGate>
-        <PulseGridProvider>
-          <BrowserRouter>
-            <Routes>
-              <Route path="/" element={<LandingPage />} />
-              <Route path="/docs" element={<DocsPage />} />
-              <Route path="/login" element={<LoginPage />} />
-              <Route path="/console" element={<ConsoleLayout />}>
+      <BrowserRouter>
+        <AuthProvider>
+          <Routes>
+            <Route path="/" element={<LandingPage />} />
+            <Route path="/docs" element={<DocsPage />} />
+            <Route path="/login" element={<LoginPage />} />
+            <Route
+              path="/console"
+              element={
+                <AuthGate>
+                  <PulseGridProvider>
+                    <ConsoleLayout />
+                  </PulseGridProvider>
+                </AuthGate>
+              }
+            >
                 <Route
                   index
+                  element={
+                    <RouteGuard>
+                      <OverviewPage />
+                    </RouteGuard>
+                  }
+                />
+                <Route
+                  path="overview"
                   element={
                     <RouteGuard>
                       <OverviewPage />
@@ -152,10 +168,9 @@ export const App: React.FC = () => {
                 />
               </Route>
               <Route path="*" element={<Navigate to="/" replace />} />
-            </Routes>
-          </BrowserRouter>
-        </PulseGridProvider>
-      </AuthGate>
+          </Routes>
+        </AuthProvider>
+      </BrowserRouter>
     </ThemeProvider>
   );
 };

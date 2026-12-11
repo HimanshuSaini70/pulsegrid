@@ -1,6 +1,7 @@
 import express, { type Express, type Request, type Response } from 'express';
 import { SsrfError } from '../collector/ssrfGuard.js';
 import {
+  authenticateDemoViewer,
   authenticateNative,
   buildSamlAuthnRequestUrl,
   buildSpMetadataXml,
@@ -115,6 +116,17 @@ export function registerIamRoutes(app: Express): void {
     });
   });
 
+  const handlePublicProviders = (_req: Request, res: Response) => {
+    const org = getOrganization();
+    res.json({
+      providers: listPublicEnabledSsoProviders(),
+      organization: org,
+      ssoEnforced: Boolean(org?.ssoEnforced),
+    });
+  };
+  app.get('/api/auth/providers', handlePublicProviders);
+  app.get('/api/auth/sso/providers', handlePublicProviders);
+
   app.post('/api/auth/login', (req: Request, res: Response) => {
     try {
       const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
@@ -123,6 +135,19 @@ export function registerIamRoutes(app: Express): void {
       const result = authenticateNative(email, password, req.ip);
       setSessionCookie(req, res, result.token);
       res.json(result);
+    } catch (err) {
+      handleIamError(res, err);
+    }
+  });
+
+  app.post('/api/auth/demo', (req: Request, res: Response) => {
+    try {
+      const result = authenticateDemoViewer(req.ip);
+      setSessionCookie(req, res, result.token);
+      res.json({
+        ...result,
+        demo: true,
+      });
     } catch (err) {
       handleIamError(res, err);
     }

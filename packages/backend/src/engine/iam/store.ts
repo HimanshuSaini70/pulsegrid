@@ -210,6 +210,19 @@ function createInitialState(): IamPersistedState {
       createdAt: now,
       updatedAt: now,
     },
+    {
+      id: 'usr-viewer-default',
+      orgId: organization.id,
+      email: 'viewer@pulsegrid.io',
+      name: 'Demo Viewer',
+      roleId: 'viewer',
+      status: 'active',
+      authProvider: 'native',
+      passwordHash: hashPassword('pulsegrid-viewer'),
+      mfaEnabled: false,
+      createdAt: now,
+      updatedAt: now,
+    },
   ];
 
   const ssoProviders: SsoProviderConfig[] = [
@@ -317,13 +330,34 @@ function ensureState(): IamPersistedState {
       const raw = fs.readFileSync(filePath, 'utf-8');
       const parsed = JSON.parse(raw) as IamPersistedState;
       if (parsed && parsed.organization && Array.isArray(parsed.roles) && Array.isArray(parsed.users)) {
+        let mutated = false;
         if (!parsed.jwtSecret) {
           parsed.jwtSecret = generateRandomSecret(32);
-          persistStateAtomic(filePath, parsed);
+          mutated = true;
         }
         if (!Array.isArray(parsed.ssoProviders)) parsed.ssoProviders = [];
         if (!Array.isArray(parsed.apiKeys)) parsed.apiKeys = [];
         if (!Array.isArray(parsed.auditEvents)) parsed.auditEvents = [];
+        if (!parsed.users.some((u) => u.email === 'viewer@pulsegrid.io')) {
+          const now = new Date().toISOString();
+          parsed.users.push({
+            id: 'usr-viewer-default',
+            orgId: parsed.organization.id,
+            email: 'viewer@pulsegrid.io',
+            name: 'Demo Viewer',
+            roleId: 'viewer',
+            status: 'active',
+            authProvider: 'native',
+            passwordHash: hashPassword('pulsegrid-viewer'),
+            mfaEnabled: false,
+            createdAt: now,
+            updatedAt: now,
+          });
+          mutated = true;
+        }
+        if (mutated) {
+          persistStateAtomic(filePath, parsed);
+        }
         cachedState = parsed;
         cachedFilePath = filePath;
         return cachedState;
@@ -890,6 +924,46 @@ export function authenticateNative(emailRaw: string, password: string, ip?: stri
     action: 'auth.login',
     target: user.email,
     detail: 'Signed in via native email/password',
+    ip,
+    status: 'success',
+  });
+
+  return issueSessionForUser(user);
+}
+
+export function authenticateDemoViewer(ip?: string): SessionAuthResult {
+  const state = ensureState();
+  const now = new Date().toISOString();
+  let user = state.users.find((u) => u.email === 'viewer@pulsegrid.io');
+  if (!user) {
+    user = {
+      id: 'usr-viewer-default',
+      orgId: state.organization.id,
+      email: 'viewer@pulsegrid.io',
+      name: 'Demo Viewer',
+      roleId: 'viewer',
+      status: 'active',
+      authProvider: 'native',
+      passwordHash: hashPassword('pulsegrid-viewer'),
+      mfaEnabled: false,
+      createdAt: now,
+      updatedAt: now,
+    };
+    state.users.push(user);
+  } else {
+    // Always enforce least-privilege viewer role & active status for the built-in Demo Viewer
+    user.roleId = 'viewer';
+    user.status = 'active';
+  }
+
+  user.lastLoginAt = now;
+  user.updatedAt = now;
+  recordAuditEvent({
+    actorEmail: user.email,
+    actorId: user.id,
+    action: 'auth.demo_login',
+    target: user.email,
+    detail: 'Signed in as read-only Demo Viewer',
     ip,
     status: 'success',
   });

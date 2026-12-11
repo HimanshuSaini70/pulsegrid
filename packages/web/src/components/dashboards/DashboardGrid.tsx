@@ -1,6 +1,7 @@
 import React from 'react';
 import { Copy, LayoutGrid, Plus } from 'lucide-react';
 import { PanelCard } from './PanelCard';
+import type { BrushSelectionRange } from '../charts/InteractiveTimeChart';
 import type { DashboardPanel, PanelHeight, PanelWidth, VariableValues } from './types';
 
 interface DashboardGridProps {
@@ -17,6 +18,8 @@ interface DashboardGridProps {
   onDeletePanel: (index: number) => void;
   onAddPanel?: () => void;
   onDuplicateDashboard?: () => void;
+  selectedRange?: { fromMs: number; toMs: number } | null;
+  onSelectRange?: (range: BrushSelectionRange | null) => void;
 }
 
 export const DashboardGrid: React.FC<DashboardGridProps> = ({
@@ -33,6 +36,8 @@ export const DashboardGrid: React.FC<DashboardGridProps> = ({
   onDeletePanel,
   onAddPanel,
   onDuplicateDashboard,
+  selectedRange,
+  onSelectRange,
 }) => {
   if (panels.length === 0) {
     return (
@@ -92,6 +97,8 @@ export const DashboardGrid: React.FC<DashboardGridProps> = ({
           onDuplicate={() => onDuplicatePanel(idx)}
           onEdit={() => onEditPanel(idx)}
           onDelete={() => onDeletePanel(idx)}
+          selectedRange={selectedRange}
+          onSelectRange={onSelectRange}
         />
       ))}
     </div>

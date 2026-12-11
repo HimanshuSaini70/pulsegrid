@@ -7,8 +7,6 @@ import {
   BarChart,
   CartesianGrid,
   Legend,
-  Line,
-  LineChart,
   PolarAngleAxis,
   RadialBar,
   RadialBarChart,
@@ -18,6 +16,12 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
+import {
+  InteractiveTimeChart,
+  formatTimeHms,
+  type BrushSelectionRange,
+  type InteractiveTimeSeries,
+} from '../charts/InteractiveTimeChart';
 import { useChartTheme } from '../../theme/useChartTheme';
 import type { DashboardPanel, TimeseriesResponse, TimeseriesSeries } from './types';
 import {
@@ -34,17 +38,40 @@ import {
 interface MetricPanelProps {
   panel: DashboardPanel;
   data: TimeseriesResponse;
+  selectedRange?: { fromMs: number; toMs: number } | null;
+  onSelectRange?: (range: BrushSelectionRange | null) => void;
 }
 
 function sanitizeDomId(raw: string): string {
   return raw.replace(/[^a-zA-Z0-9_-]/g, '_');
 }
 
-export const TimeseriesChartPanel: React.FC<MetricPanelProps> = ({ panel, data }) => {
+export const TimeseriesChartPanel: React.FC<MetricPanelProps> = ({
+  panel,
+  data,
+  selectedRange,
+  onSelectRange,
+}) => {
   const chartTheme = useChartTheme();
   const unit = panel.unit || data.unit || '';
   const merged = useMemo(() => mergeTimeseriesForChart(data.series), [data.series]);
-  const safeId = useMemo(() => sanitizeDomId(panel.id), [panel.id]);
+
+  const interactiveSeries = useMemo<InteractiveTimeSeries[]>(
+    () =>
+      data.series.map((s, idx) => ({
+        id: `${idx}-${formatSeriesName(s, idx)}`,
+        label: formatSeriesName(s, idx),
+        color: chartTheme.series[idx % chartTheme.series.length],
+        fill: panel.type === 'area',
+        points: s.points
+          .filter(
+            (pt): pt is { ts: number; value: number } =>
+              typeof pt.value === 'number' && Number.isFinite(pt.value)
+          )
+          .map((pt) => ({ ts: pt.ts, value: pt.value })),
+      })),
+    [data.series, chartTheme.series, panel.type]
+  );
 
   const tooltipStyle: React.CSSProperties = {
     backgroundColor: chartTheme.tooltipBg,
@@ -68,84 +95,28 @@ export const TimeseriesChartPanel: React.FC<MetricPanelProps> = ({ panel, data }
     return formatMetricValue(num, unit, panel.decimals).fullText;
   };
 
-  if (panel.type === 'area') {
-    return (
-      <div className="h-full w-full min-h-[120px]">
-        <ResponsiveContainer width="100%" height="100%">
-          <AreaChart data={merged.rows} margin={{ top: 6, right: 10, left: -8, bottom: 0 }}>
-            <defs>
-              {merged.keys.map((key, idx) => {
-                const color = chartTheme.series[idx % chartTheme.series.length];
-                return (
-                  <linearGradient
-                    key={key}
-                    id={`pg-area-${safeId}-${idx}`}
-                    x1="0"
-                    y1="0"
-                    x2="0"
-                    y2="1"
-                  >
-                    <stop offset="5%" stopColor={color} stopOpacity={0.32} />
-                    <stop offset="95%" stopColor={color} stopOpacity={0.02} />
-                  </linearGradient>
-                );
-              })}
-            </defs>
-            <CartesianGrid stroke={chartTheme.grid} strokeDasharray="3 3" />
-            <XAxis dataKey="label" stroke={chartTheme.axis} fontSize={10} minTickGap={24} />
-            <YAxis
-              stroke={chartTheme.axis}
-              fontSize={10}
-              width={48}
-              tickFormatter={(v) => formatAxisValue(Number(v), unit)}
-            />
-            <Tooltip contentStyle={tooltipStyle} formatter={formatTooltipValue} />
-            {merged.keys.length > 1 && (
-              <Legend wrapperStyle={{ fontSize: '11px', color: chartTheme.mutedText }} />
-            )}
-            {warnVal !== undefined && (
-              <ReferenceLine
-                y={warnVal}
-                stroke={chartTheme.series[2]}
-                strokeDasharray="4 4"
-                strokeWidth={1.25}
-              />
-            )}
-            {critVal !== undefined && (
-              <ReferenceLine
-                y={critVal}
-                stroke={chartTheme.series[3]}
-                strokeDasharray="4 4"
-                strokeWidth={1.25}
-              />
-            )}
-            {merged.keys.map((key, idx) => {
-              const color = chartTheme.series[idx % chartTheme.series.length];
-              return (
-                <Area
-                  key={key}
-                  type="monotone"
-                  dataKey={key}
-                  name={merged.labels[key]}
-                  stroke={color}
-                  strokeWidth={2}
-                  fill={`url(#pg-area-${safeId}-${idx})`}
-                  connectNulls
-                  isAnimationActive={false}
-                />
-              );
-            })}
-          </AreaChart>
-        </ResponsiveContainer>
-      </div>
-    );
-  }
-
   if (panel.type === 'bar') {
     return (
       <div className="h-full w-full min-h-[120px]">
         <ResponsiveContainer width="100%" height="100%">
-          <BarChart data={merged.rows} margin={{ top: 6, right: 10, left: -8, bottom: 0 }}>
+          <BarChart
+            data={merged.rows}
+            margin={{ top: 6, right: 10, left: -8, bottom: 0 }}
+            onClick={(state) => {
+              if (!onSelectRange) return;
+              const payload = state?.activePayload?.[0]?.payload as { ts?: number } | undefined;
+              const ts = typeof payload?.ts === 'number' ? payload.ts : null;
+              if (ts) {
+                const fromMs = ts - 30_000;
+                const toMs = ts + 30_000;
+                onSelectRange({
+                  fromMs,
+                  toMs,
+                  label: `${formatTimeHms(fromMs)} – ${formatTimeHms(toMs)}`,
+                });
+              }
+            }}
+          >
             <CartesianGrid stroke={chartTheme.grid} strokeDasharray="3 3" />
             <XAxis dataKey="label" stroke={chartTheme.axis} fontSize={10} minTickGap={24} />
             <YAxis
@@ -185,44 +156,14 @@ export const TimeseriesChartPanel: React.FC<MetricPanelProps> = ({ panel, data }
 
   return (
     <div className="h-full w-full min-h-[120px]">
-      <ResponsiveContainer width="100%" height="100%">
-        <LineChart data={merged.rows} margin={{ top: 6, right: 10, left: -8, bottom: 0 }}>
-          <CartesianGrid stroke={chartTheme.grid} strokeDasharray="3 3" />
-          <XAxis dataKey="label" stroke={chartTheme.axis} fontSize={10} minTickGap={24} />
-          <YAxis
-            stroke={chartTheme.axis}
-            fontSize={10}
-            width={48}
-            tickFormatter={(v) => formatAxisValue(Number(v), unit)}
-          />
-          <Tooltip contentStyle={tooltipStyle} formatter={formatTooltipValue} />
-          {merged.keys.length > 1 && (
-            <Legend wrapperStyle={{ fontSize: '11px', color: chartTheme.mutedText }} />
-          )}
-          {warnVal !== undefined && (
-            <ReferenceLine y={warnVal} stroke={chartTheme.series[2]} strokeDasharray="4 4" />
-          )}
-          {critVal !== undefined && (
-            <ReferenceLine y={critVal} stroke={chartTheme.series[3]} strokeDasharray="4 4" />
-          )}
-          {merged.keys.map((key, idx) => {
-            const color = chartTheme.series[idx % chartTheme.series.length];
-            return (
-              <Line
-                key={key}
-                type="monotone"
-                dataKey={key}
-                name={merged.labels[key]}
-                stroke={color}
-                strokeWidth={2}
-                dot={false}
-                connectNulls
-                isAnimationActive={false}
-              />
-            );
-          })}
-        </LineChart>
-      </ResponsiveContainer>
+      <InteractiveTimeChart
+        compact
+        unit={unit}
+        series={interactiveSeries}
+        selectedRange={selectedRange}
+        onSelectRange={onSelectRange}
+        thresholds={panel.thresholds}
+      />
     </div>
   );
 };

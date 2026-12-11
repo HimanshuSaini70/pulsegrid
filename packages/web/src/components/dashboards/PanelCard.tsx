@@ -9,6 +9,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import type { LogEntry, TraceSummary } from '../../types';
+import type { BrushSelectionRange } from '../charts/InteractiveTimeChart';
 import { fetchPanelLogs, fetchPanelTraces, queryTimeseries } from './api';
 import { LogsPanel, TextPanel, TracesPanel } from './DataPanels';
 import {
@@ -51,6 +52,8 @@ interface PanelCardProps {
   onDuplicate?: () => void;
   onEdit?: () => void;
   onDelete?: () => void;
+  selectedRange?: { fromMs: number; toMs: number } | null;
+  onSelectRange?: (range: BrushSelectionRange | null) => void;
 }
 
 export const PanelCard: React.FC<PanelCardProps> = ({
@@ -69,6 +72,8 @@ export const PanelCard: React.FC<PanelCardProps> = ({
   onDuplicate,
   onEdit,
   onDelete,
+  selectedRange,
+  onSelectRange,
 }) => {
   const [loading, setLoading] = useState(panel.type !== 'text');
   const [refreshing, setRefreshing] = useState(false);
@@ -254,7 +259,14 @@ export const PanelCard: React.FC<PanelCardProps> = ({
       case 'area':
       case 'bar':
       default:
-        return <TimeseriesChartPanel panel={panel} data={tsData} />;
+        return (
+          <TimeseriesChartPanel
+            panel={panel}
+            data={tsData}
+            selectedRange={selectedRange}
+            onSelectRange={isPreview ? undefined : onSelectRange}
+          />
+        );
     }
   };
 

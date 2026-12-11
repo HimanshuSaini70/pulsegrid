@@ -33,6 +33,8 @@ import {
 } from '../components/dashboards/DashboardModals';
 import { DashboardToolbar } from '../components/dashboards/DashboardToolbar';
 import { PanelEditorModal } from '../components/dashboards/PanelEditorModal';
+import type { BrushSelectionRange } from '../components/charts/InteractiveTimeChart';
+import { SpikeInspectorDrawer } from '../components/charts/SpikeInspectorDrawer';
 import type {
   CreateDashboardPayload,
   Dashboard,
@@ -92,6 +94,7 @@ export const DashboardsPage: React.FC = () => {
   const [editingPanelIndex, setEditingPanelIndex] = useState<number | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<{ id: string; title: string } | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [selectedRange, setSelectedRange] = useState<BrushSelectionRange | null>(null);
 
   // Load catalog once
   useEffect(() => {
@@ -489,6 +492,14 @@ export const DashboardsPage: React.FC = () => {
           onDeletePanel={handleDeletePanel}
           onAddPanel={handleOpenAddPanel}
           onDuplicateDashboard={handleDuplicateToCustomize}
+          selectedRange={selectedRange}
+          onSelectRange={setSelectedRange}
+        />
+
+        <SpikeInspectorDrawer
+          range={selectedRange}
+          service={variables.service || undefined}
+          onClose={() => setSelectedRange(null)}
         />
 
         <PanelEditorModal

@@ -55,18 +55,76 @@ function isSseRoute(req: Request): boolean {
   );
 }
 
-function isPublicAuthPath(pathname: string): boolean {
-  const p = pathname.startsWith('/api/') ? pathname.slice(4) : pathname;
-  return (
-    p === '/health' ||
-    p === '/auth/check' ||
-    p === '/auth/me' ||
-    p === '/auth/login' ||
-    p === '/auth/register' ||
-    p === '/auth/logout' ||
-    p.startsWith('/auth/oauth/') ||
-    p.startsWith('/auth/saml/')
-  );
+const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+
+const VIEWER_BLOCKED_MUTATION_PREFIXES = [
+  '/uptime',
+  '/slos',
+  '/alerts',
+  '/notifications',
+  '/silences',
+  '/dashboards',
+  '/iam',
+  '/modules',
+  '/integrations',
+  '/chaos',
+  '/settings',
+  '/ai/settings',
+  '/ai/proposals',
+];
+
+function normalizeApiPath(pathname: string): string {
+  const raw = pathname || '/';
+  if (raw === '/api') return '/';
+  return raw.startsWith('/api/') ? raw.slice(4) : raw;
+}
+
+function matchesPrefix(pathname: string, prefix: string): boolean {
+  return pathname === prefix || pathname.startsWith(`${prefix}/`);
+}
+
+function isPublicAuthPath(method: string, pathname: string): boolean {
+  const p = normalizeApiPath(pathname);
+  const upperMethod = method.toUpperCase();
+
+  if (p.startsWith('/auth/')) {
+    return true;
+  }
+
+  if (upperMethod === 'GET' || upperMethod === 'HEAD') {
+    if (p === '/health' || p === '/metrics') {
+      return true;
+    }
+    if (matchesPrefix(p, '/public')) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+function isReadOnlyViewer(principal: AuthenticatedPrincipal): boolean {
+  const roleId = principal.role?.id || principal.user?.roleId || '';
+  return roleId === 'viewer' || roleId === 'role-viewer';
+}
+
+function isViewerBlockedMutation(method: string, pathname: string): boolean {
+  const upperMethod = method.toUpperCase();
+  if (!MUTATING_METHODS.has(upperMethod)) {
+    return false;
+  }
+
+  const p = normalizeApiPath(pathname);
+
+  // Explicitly allow read-only POST endpoints for Demo Viewer
+  if (
+    upperMethod === 'POST' &&
+    (p === '/ai/chat' || p === '/dashboards/query' || p === '/query/promql')
+  ) {
+    return false;
+  }
+
+  return VIEWER_BLOCKED_MUTATION_PREFIXES.some((prefix) => matchesPrefix(p, prefix));
 }
 
 export function extractTokenFromRequest(req: Request): string | null {
@@ -149,7 +207,7 @@ export function authMiddleware(req: Request, res: Response, next: NextFunction):
     return;
   }
 
-  if (isPublicAuthPath(req.path || '')) {
+  if (isPublicAuthPath(req.method || 'GET', req.path || '')) {
     next();
     return;
   }
@@ -158,20 +216,34 @@ export function authMiddleware(req: Request, res: Response, next: NextFunction):
   const expected = getConfiguredApiToken();
 
   if (expected) {
-    if (isRequestAuthenticated(req, expected) || authed.iamUser) {
-      next();
+    if (!isRequestAuthenticated(req, expected) && !authed.iamUser) {
+      res.status(401).json({ error: 'Authentication required', code: 'AUTH_REQUIRED' });
       return;
     }
-    res.status(401).json({ error: 'unauthorized' });
-    return;
+  } else if (process.env.PULSEGRID_AUTH_REQUIRED === 'true') {
+    if (!authed.iamUser) {
+      res.status(401).json({ error: 'Authentication required', code: 'AUTH_REQUIRED' });
+      return;
+    }
   }
 
-  if (process.env.PULSEGRID_AUTH_REQUIRED === 'true') {
-    if (authed.iamUser) {
-      next();
-      return;
-    }
-    res.status(401).json({ error: 'unauthorized' });
+  if (
+    authed.iamUser &&
+    isReadOnlyViewer(authed.iamUser) &&
+    isViewerBlockedMutation(req.method || 'GET', req.path || '')
+  ) {
+    recordAuditEvent({
+      actorEmail: authed.iamUser.user.email,
+      actorId: authed.iamUser.user.id,
+      action: 'viewer.mutation_blocked',
+      target: normalizeApiPath(req.path || ''),
+      detail: `Blocked read-only Demo Viewer ${req.method} ${req.originalUrl || req.path}`,
+      ip: req.ip,
+      status: 'denied',
+    });
+    res.status(403).json({
+      error: 'Read-only Demo Viewer cannot modify resources. Sign in as Admin or SRE.',
+    });
     return;
   }
 
@@ -218,7 +290,7 @@ export function requirePermission(permission: IamPermission) {
     }
 
     if (process.env.PULSEGRID_AUTH_REQUIRED === 'true') {
-      res.status(401).json({ error: 'unauthorized' });
+      res.status(401).json({ error: 'Authentication required', code: 'AUTH_REQUIRED' });
       return;
     }
 

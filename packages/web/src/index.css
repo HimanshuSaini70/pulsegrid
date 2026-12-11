@@ -13,67 +13,87 @@
   --color-pg-text: var(--pg-text);
   --color-pg-muted: var(--pg-muted);
   --color-pg-subtle: var(--pg-subtle);
+  --color-pg-accent: var(--pg-accent);
+  --color-pg-accent-hover: var(--pg-accent-hover);
 }
 
 :root,
 [data-theme="dark"] {
   color-scheme: dark;
   --pg-bg-root: #09090b;
-  --pg-bg-surface: #0f1117;
-  --pg-bg-elevated: #141720;
-  --pg-bg-hover: rgba(255, 255, 255, 0.04);
+  --pg-bg-surface: #111114;
+  --pg-bg-elevated: #18181b;
+  --pg-bg-hover: rgba(255, 255, 255, 0.045);
   --pg-border: rgba(255, 255, 255, 0.08);
   --pg-border-strong: rgba(255, 255, 255, 0.14);
-  --pg-text: #f4f4f5;
+  --pg-text: #fafafa;
   --pg-muted: #a1a1aa;
   --pg-subtle: #71717a;
   --pg-grid-line: rgba(255, 255, 255, 0.03);
   --pg-scrollbar-track: #09090b;
   --pg-scrollbar-thumb: #27272a;
   --pg-scrollbar-thumb-hover: #3f3f46;
+
+  /* Disciplined Indigo Accent & Restrained Semantic Palette */
+  --pg-accent: #6366f1;
+  --pg-accent-hover: #818cf8;
+  --pg-accent-soft: rgba(99, 102, 241, 0.12);
+  --pg-accent-border: rgba(99, 102, 241, 0.30);
+  --pg-success: #10b981;
+  --pg-warning: #f59e0b;
+  --pg-error: #ef4444;
 }
 
 [data-theme="light"] {
   color-scheme: light;
-  --pg-bg-root: #f8fafc;
+  --pg-bg-root: #fafafa;
   --pg-bg-surface: #ffffff;
-  --pg-bg-elevated: #f1f5f9;
-  --pg-bg-hover: rgba(15, 23, 42, 0.04);
-  --pg-border: rgba(15, 23, 42, 0.10);
-  --pg-border-strong: rgba(15, 23, 42, 0.16);
-  --pg-text: #0f172a;
-  --pg-muted: #475569;
-  --pg-subtle: #64748b;
-  --pg-grid-line: rgba(15, 23, 42, 0.05);
-  --pg-scrollbar-track: #f1f5f9;
-  --pg-scrollbar-thumb: #cbd5e1;
-  --pg-scrollbar-thumb-hover: #94a3b8;
+  --pg-bg-elevated: #f4f4f5;
+  --pg-bg-hover: rgba(9, 9, 11, 0.04);
+  --pg-border: rgba(9, 9, 11, 0.09);
+  --pg-border-strong: rgba(9, 9, 11, 0.16);
+  --pg-text: #09090b;
+  --pg-muted: #52525b;
+  --pg-subtle: #71717a;
+  --pg-grid-line: rgba(9, 9, 11, 0.045);
+  --pg-scrollbar-track: #f4f4f5;
+  --pg-scrollbar-thumb: #d4d4d8;
+  --pg-scrollbar-thumb-hover: #a1a1aa;
 
-  /* Remap neutral & inverted white/black tokens so Tailwind utilities remain crisp in light mode */
-  --color-white: #0f172a;
-  --color-black: #0f172a;
+  /* Disciplined Indigo Accent & Restrained Semantic Palette */
+  --pg-accent: #4f46e5;
+  --pg-accent-hover: #4338ca;
+  --pg-accent-soft: rgba(79, 70, 229, 0.08);
+  --pg-accent-border: rgba(79, 70, 229, 0.24);
+  --pg-success: #10b981;
+  --pg-warning: #f59e0b;
+  --pg-error: #ef4444;
 
-  --color-zinc-50: #0f172a;
-  --color-zinc-100: #0f172a;
-  --color-zinc-200: #1e293b;
-  --color-zinc-300: #334155;
-  --color-zinc-400: #475569;
-  --color-zinc-500: #64748b;
-  --color-zinc-600: #94a3b8;
-  --color-zinc-700: #cbd5e1;
-  --color-zinc-800: #e2e8f0;
-  --color-zinc-900: #f1f5f9;
-  --color-zinc-950: #09090b;
+  /* Remap neutral tokens so existing console sub-pages remain crisp in light mode */
+  --color-white: #09090b;
+  --color-black: #09090b;
 
-  --color-slate-100: #0f172a;
-  --color-slate-200: #1e293b;
-  --color-slate-300: #334155;
-  --color-slate-400: #475569;
-  --color-slate-500: #64748b;
-  --color-slate-600: #94a3b8;
-  --color-slate-700: #cbd5e1;
-  --color-slate-800: #e2e8f0;
-  --color-slate-900: #f1f5f9;
+  --color-zinc-50: #09090b;
+  --color-zinc-100: #18181b;
+  --color-zinc-200: #27272a;
+  --color-zinc-300: #3f3f46;
+  --color-zinc-400: #52525b;
+  --color-zinc-500: #71717a;
+  --color-zinc-600: #a1a1aa;
+  --color-zinc-700: #d4d4d8;
+  --color-zinc-800: #e4e4e7;
+  --color-zinc-900: #f4f4f5;
+  --color-zinc-950: #fafafa;
+
+  --color-slate-100: #09090b;
+  --color-slate-200: #18181b;
+  --color-slate-300: #3f3f46;
+  --color-slate-400: #52525b;
+  --color-slate-500: #71717a;
+  --color-slate-600: #a1a1aa;
+  --color-slate-700: #d4d4d8;
+  --color-slate-800: #e4e4e7;
+  --color-slate-900: #f4f4f5;
 
   --color-neutral-100: #171717;
   --color-neutral-200: #262626;
@@ -95,7 +115,7 @@
   --color-gray-800: #e5e7eb;
   --color-gray-900: #f3f4f6;
 
-  /* Remap 300/400 pastel accent shades to high-contrast 600/700 shades for light surfaces */
+  /* Remap 300/400 shades to WCAG-accessible 600/700 tones on light surfaces */
   --color-emerald-100: #064e3b;
   --color-emerald-200: #065f46;
   --color-emerald-300: #047857;
@@ -137,12 +157,24 @@ body {
   background-color: var(--pg-bg-root);
   color: var(--pg-text);
   font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+/* Crisp WCAG 2.1 AA focus-visible rings */
+:where(a, button, input, select, textarea, [tabindex]):focus-visible {
+  outline: 2px solid var(--pg-accent);
+  outline-offset: 2px;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
 }
 
 .font-mono,
 code,
-pre,
-.tabular-nums {
+pre {
   font-variant-numeric: tabular-nums;
 }
 
@@ -160,7 +192,19 @@ pre,
   background-image:
     linear-gradient(to right, var(--pg-grid-line) 1px, transparent 1px),
     linear-gradient(to bottom, var(--pg-grid-line) 1px, transparent 1px);
-  background-size: 32px 32px;
+  background-size: 36px 36px;
+}
+
+/* Primary Accent Button (immune to light-mode --color-white remapping) */
+.pg-btn-primary {
+  background-color: var(--pg-accent);
+  color: #ffffff;
+  border: 1px solid transparent;
+  transition: background-color 150ms ease, opacity 150ms ease;
+}
+
+.pg-btn-primary:hover:not(:disabled) {
+  background-color: var(--pg-accent-hover);
 }
 
 @keyframes pulse-dash {
@@ -173,7 +217,7 @@ pre,
   animation: pulse-dash 1.2s linear infinite;
 }
 
-/* Custom Sleek Scrollbar */
+/* Subtle Scrollbar */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;

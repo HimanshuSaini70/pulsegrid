@@ -51,10 +51,13 @@ import { stopSloRecorder } from './engine/sloRecorder.js';
 import {
   authMiddleware,
   getConfiguredApiToken,
+  isAuthRequired,
   isRequestAuthenticated,
+  resolveIamPrincipal,
 } from './middleware/auth.js';
 import { registerAiRoutes } from './routes/aiRoutes.js';
 import { registerAlertRoutes } from './routes/alertRoutes.js';
+import { registerCorrelateRoutes } from './routes/correlateRoutes.js';
 import { registerIamRoutes } from './routes/iamRoutes.js';
 import { registerSloRoutes } from './routes/sloRoutes.js';
 import { maskMonitorHeaders, registerUptimeRoutes } from './routes/uptimeRoutes.js';
@@ -240,13 +243,16 @@ app.get('/api/health', (_req: Request, res: Response) => {
 
 app.get('/api/auth/check', (req: Request, res: Response) => {
   const expected = getConfiguredApiToken();
-  if (!expected) {
+  const authRequired = isAuthRequired();
+  if (!authRequired) {
     res.json({ authRequired: false, authenticated: true });
     return;
   }
+  const hasToken = expected ? isRequestAuthenticated(req, expected) : false;
+  const hasIam = Boolean(resolveIamPrincipal(req));
   res.json({
     authRequired: true,
-    authenticated: isRequestAuthenticated(req, expected),
+    authenticated: hasToken || hasIam,
   });
 });
 
@@ -720,6 +726,7 @@ registerNotificationRoutes(app);
 registerDashboardRoutes(app);
 registerAiRoutes(app);
 registerIamRoutes(app);
+registerCorrelateRoutes(app);
 
 // ---------------------------------------------------------------------------
 // RCA, Chaos Injection, Settings
