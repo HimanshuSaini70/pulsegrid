@@ -1,0 +1,35 @@
+{{- if .Values.podDisruptionBudget.enabled }}
+{{- if .Values.controlPlane.enabled }}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "pulsegrid.fullname" . }}-control-plane
+  labels:
+    {{- include "pulsegrid.labels" . | nindent 4 }}
+    app.kubernetes.io/component: control-plane
+spec:
+  minAvailable: {{ .Values.podDisruptionBudget.minAvailable }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ include "pulsegrid.name" . }}
+      app.kubernetes.io/component: control-plane
+{{- end }}
+{{- if and .Values.mcpServer.enabled .Values.modules.mcp }}
+{{- if .Values.controlPlane.enabled }}
+---
+{{- end }}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "pulsegrid.fullname" . }}-mcp-server
+  labels:
+    {{- include "pulsegrid.labels" . | nindent 4 }}
+    app.kubernetes.io/component: mcp-server
+spec:
+  minAvailable: {{ .Values.podDisruptionBudget.minAvailable }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ include "pulsegrid.name" . }}
+      app.kubernetes.io/component: mcp-server
+{{- end }}
+{{- end }}

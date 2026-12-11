@@ -1,0 +1,38 @@
+# PulseGrid Reverse Proxy & Automatic HTTPS (Caddy v2)
+#
+# When PULSEGRID_DOMAIN is set to a public domain or subdomain (e.g. demo.yourdomain.com)
+# with a DNS A/AAAA record pointing to this host, Caddy automatically provisions and renews
+# a Let's Encrypt TLS certificate on ports 80/443.
+#
+# When left as "localhost", Caddy serves locally with an internal self-signed cert.
+
+{$PULSEGRID_DOMAIN:localhost} {
+	# Baseline security headers
+	header {
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "SAMEORIGIN"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+
+	# PulseGrid AI-Agent MCP Server (Streamable HTTP + SSE)
+	handle /mcp* {
+		reverse_proxy pulsegrid-mcp-server:4102 {
+			# Disable response buffering for MCP Streamable HTTP / SSE streams
+			flush_interval -1
+			header_up Host {upstream_hostport}
+			header_up X-Real-IP {remote_host}
+			header_up X-Forwarded-Proto {scheme}
+		}
+	}
+
+	# PulseGrid Control Plane (Web UI + REST API + OTLP HTTP + SSE streams)
+	handle {
+		reverse_proxy pulsegrid-control-plane:4101 {
+			# Disable buffering for /api/stream, live pod log streaming, and /api/ai/chat SSE
+			flush_interval -1
+			header_up X-Real-IP {remote_host}
+			header_up X-Forwarded-Proto {scheme}
+		}
+	}
+}

@@ -78,6 +78,11 @@ npm run build
 npm run start
 ```
 
+### 3. Production Hosting: SaaS MVP & Enterprise On-Premise
+
+- **Custom Subdomain MVP (10-Min Setup) & Multi-Tenant SaaS (EKS/GKE/AKS):** See [`docs/HOSTING_SAAS_AND_MVP.md`](docs/HOSTING_SAAS_AND_MVP.md) (one-command [`deploy/on-prem/setup-onprem.sh`](deploy/on-prem/setup-onprem.sh) with automatic Let's Encrypt HTTPS via Caddy, plus HA Helm [`values-saas.yaml`](infra/helm/pulsegrid/values-saas.yaml) with HPA, PDB, and cert-manager).
+- **Air-Gapped & VPC Enterprise On-Premise:** See [`docs/ON_PREM_ENTERPRISE.md`](docs/ON_PREM_ENTERPRISE.md) (Docker Compose & Helm [`values-onprem.yaml`](infra/helm/pulsegrid/values-onprem.yaml), private container registry mirroring, SAML 2.0 / OIDC SSO, and 100% offline Ollama AI Copilot).
+
 ---
 
 ## Toggleable Docker Compose Infrastructure

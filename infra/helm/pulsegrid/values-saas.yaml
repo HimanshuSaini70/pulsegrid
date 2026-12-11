@@ -1,0 +1,72 @@
+# PulseGrid High-Availability Multi-Tenant SaaS Profile (EKS / GKE / AKS)
+# Usage:
+#   helm upgrade --install pulsegrid ./infra/helm/pulsegrid \
+#     -n pulsegrid-saas --create-namespace \
+#     -f infra/helm/pulsegrid/values-saas.yaml \
+#     --set publicUrl=https://app.yourdomain.com \
+#     --set ingress.hosts[0].host=app.yourdomain.com \
+#     --set ingress.tls[0].hosts[0]=app.yourdomain.com
+
+deploymentMode: "saas"
+clusterName: "pulsegrid-saas-prod"
+publicUrl: "https://app.pulsegrid.example.com"
+
+ingress:
+  enabled: true
+  className: "nginx"
+  annotations:
+    cert-manager.io/cluster-issuer: "letsencrypt-prod"
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/proxy-body-size: "16m"
+  hosts:
+    - host: "app.pulsegrid.example.com"
+      paths:
+        - path: "/"
+          pathType: "Prefix"
+  tls:
+    - secretName: "pulsegrid-saas-tls"
+      hosts:
+        - "app.pulsegrid.example.com"
+
+autoscaling:
+  enabled: true
+  minReplicas: 2
+  maxReplicas: 10
+  targetCPUUtilizationPercentage: 70
+  targetMemoryUtilizationPercentage: 80
+
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+
+controlPlane:
+  enabled: true
+  replicaCount: 2
+  # Disabled in multi-replica SaaS mode: pair with external PostgreSQL 16 (RLS) + ClickHouse S3 tiering
+  persistence:
+    enabled: false
+  env:
+    NODE_ENV: "production"
+    K8S_COLLECTOR: "auto"
+    PULSEGRID_DEPLOYMENT_MODE: "saas"
+    PULSEGRID_AUTH_REQUIRED: "true"
+    # Inject PULSEGRID_JWT_SECRET, DATABASE_URL, and CLICKHOUSE_URL via Kubernetes Secret / External Secrets Operator:
+    # notifications.existingSecret: "pulsegrid-saas-secrets"
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      cpu: 2000m
+      memory: 2Gi
+
+mcpServer:
+  enabled: true
+  replicaCount: 2
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 1000m
+      memory: 1Gi

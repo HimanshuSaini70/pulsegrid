@@ -1,0 +1,244 @@
+name: pulsegrid-onprem
+
+services:
+  # ============================================================================
+  # CORE — Automatic HTTPS Reverse Proxy (Caddy v2)
+  # ============================================================================
+  caddy:
+    image: caddy:2-alpine
+    container_name: pulsegrid-caddy
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      PULSEGRID_DOMAIN: ${PULSEGRID_DOMAIN:-localhost}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      pulsegrid-control-plane:
+        condition: service_healthy
+      pulsegrid-mcp-server:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:2019/config/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256M
+    networks:
+      - pulsegrid_onprem
+
+  # ============================================================================
+  # CORE — PulseGrid Control Plane (Web UI + API + OTLP HTTP + RBAC/SSO)
+  # ============================================================================
+  pulsegrid-control-plane:
+    image: ${PULSEGRID_IMAGE_REGISTRY:-ghcr.io/himanshusaini70}/pulsegrid-control-plane:${PULSEGRID_IMAGE_TAG:-latest}
+    container_name: pulsegrid-control-plane
+    environment:
+      NODE_ENV: production
+      PORT: "4101"
+      DATA_DIR: /data
+      WEB_DIST_DIR: /app/packages/web/dist
+      PULSEGRID_PUBLIC_URL: ${PULSEGRID_PUBLIC_URL:-http://localhost}
+      PULSEGRID_DEPLOYMENT_MODE: ${PULSEGRID_DEPLOYMENT_MODE:-on-prem}
+      PULSEGRID_AUTH_REQUIRED: ${PULSEGRID_AUTH_REQUIRED:-true}
+      PULSEGRID_JWT_SECRET: ${PULSEGRID_JWT_SECRET:-change-me-in-env-onprem}
+      PULSEGRID_ADMIN_EMAIL: ${PULSEGRID_ADMIN_EMAIL:-admin@pulsegrid.io}
+      PULSEGRID_ADMIN_PASSWORD: ${PULSEGRID_ADMIN_PASSWORD:-change-me-in-env-onprem}
+      PULSEGRID_DEMO_MODE: ${PULSEGRID_DEMO_MODE:-false}
+      MCP_HEALTH_URL: http://pulsegrid-mcp-server:4102/health
+      PULSEGRID_MCP_URL: http://pulsegrid-mcp-server:4102/mcp
+      PULSEGRID_AI_PROVIDER: ${PULSEGRID_AI_PROVIDER:-ollama}
+      PULSEGRID_AI_BASE_URL: ${PULSEGRID_AI_BASE_URL:-http://ollama:11434}
+      PULSEGRID_AI_MODEL: ${PULSEGRID_AI_MODEL:-qwen3:4b-instruct-2507-q4_K_M}
+      PULSEGRID_AI_MODE: ${PULSEGRID_AI_MODE:-plan}
+      PULSEGRID_AI_API_KEY: ${PULSEGRID_AI_API_KEY:-}
+    volumes:
+      - pulsegrid_data:/data
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4101/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 1G
+    networks:
+      - pulsegrid_onprem
+
+  # ============================================================================
+  # CORE — PulseGrid AI-Agent MCP Server (Streamable HTTP + SSE)
+  # ============================================================================
+  pulsegrid-mcp-server:
+    image: ${PULSEGRID_IMAGE_REGISTRY:-ghcr.io/himanshusaini70}/pulsegrid-mcp-server:${PULSEGRID_IMAGE_TAG:-latest}
+    container_name: pulsegrid-mcp-server
+    environment:
+      NODE_ENV: production
+      MCP_PORT: "4102"
+      PULSEGRID_API_URL: http://pulsegrid-control-plane:4101
+    depends_on:
+      pulsegrid-control-plane:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4102/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512M
+    networks:
+      - pulsegrid_onprem
+
+  # ============================================================================
+  # OPTIONAL PROFILE: storage — ClickHouse + Prometheus + Loki + Tempo
+  # Enable with: docker compose --profile storage up -d
+  # ============================================================================
+  clickhouse:
+    image: clickhouse/clickhouse-server:24.8-alpine
+    container_name: pulsegrid-clickhouse
+    profiles: ["storage"]
+    environment:
+      CLICKHOUSE_DB: pulsegrid
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+    volumes:
+      - clickhouse_data:/var/lib/clickhouse
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8123/ping"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 2G
+    networks:
+      - pulsegrid_onprem
+
+  prometheus:
+    image: prom/prometheus:v3.0.1
+    container_name: pulsegrid-prometheus
+    profiles: ["storage"]
+    command:
+      - "--storage.tsdb.path=/prometheus"
+      - "--storage.tsdb.retention.time=30d"
+      - "--web.enable-remote-write-receiver"
+    volumes:
+      - prometheus_data:/prometheus
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:9090/-/healthy"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 1G
+    networks:
+      - pulsegrid_onprem
+
+  loki:
+    image: grafana/loki:3.2.1
+    container_name: pulsegrid-loki
+    profiles: ["storage"]
+    command: ["-config.file=/etc/loki/local-config.yaml"]
+    volumes:
+      - loki_data:/loki
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:3100/ready"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 1G
+    networks:
+      - pulsegrid_onprem
+
+  tempo:
+    image: grafana/tempo:2.6.1
+    container_name: pulsegrid-tempo
+    profiles: ["storage"]
+    command: ["-config.file=/etc/tempo.yaml"]
+    volumes:
+      - tempo_data:/var/tempo
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:3200/ready"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 1G
+    networks:
+      - pulsegrid_onprem
+
+  # ============================================================================
+  # OPTIONAL PROFILE: local-ai — 100% Air-Gapped Local Ollama LLM Server
+  # Enable with: docker compose --profile local-ai up -d
+  # ============================================================================
+  ollama:
+    image: ollama/ollama:latest
+    container_name: pulsegrid-ollama
+    profiles: ["local-ai"]
+    volumes:
+      - ollama_data:/root/.ollama
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 20s
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: "4.0"
+          memory: 6G
+    networks:
+      - pulsegrid_onprem
+
+volumes:
+  pulsegrid_data:
+  caddy_data:
+  caddy_config:
+  clickhouse_data:
+  prometheus_data:
+  loki_data:
+  tempo_data:
+  ollama_data:
+
+networks:
+  pulsegrid_onprem:
+    driver: bridge

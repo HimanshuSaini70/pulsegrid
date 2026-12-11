@@ -1,0 +1,85 @@
+# PulseGrid Enterprise On-Premise / Air-Gapped VPC Profile
+# Usage:
+#   helm upgrade --install pulsegrid ./infra/helm/pulsegrid \
+#     -n pulsegrid-onprem --create-namespace \
+#     -f infra/helm/pulsegrid/values-onprem.yaml \
+#     --set publicUrl=https://pulsegrid.internal.corp \
+#     --set ingress.hosts[0].host=pulsegrid.internal.corp \
+#     --set ingress.tls[0].hosts[0]=pulsegrid.internal.corp
+
+deploymentMode: "on-prem"
+clusterName: "onprem-prod-cluster"
+publicUrl: "https://pulsegrid.internal.corp"
+
+# Air-gapped private registry pull secret (create with: kubectl create secret docker-registry ...)
+imagePullSecrets: []
+#  - name: private-registry-creds
+
+ingress:
+  enabled: true
+  className: "nginx"
+  annotations:
+    # Replace with your internal enterprise PKI / Vault / cert-manager ClusterIssuer
+    cert-manager.io/cluster-issuer: "corporate-internal-ca"
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+  hosts:
+    - host: "pulsegrid.internal.corp"
+      paths:
+        - path: "/"
+          pathType: "Prefix"
+  tls:
+    - secretName: "pulsegrid-onprem-tls"
+      hosts:
+        - "pulsegrid.internal.corp"
+
+# 100% offline local Ollama AI SRE Copilot in Plan mode (requires human approval before mutations)
+ai:
+  enabled: true
+  provider: "ollama"
+  baseUrl: "http://ollama.pulsegrid-onprem.svc.cluster.local:11434"
+  model: "qwen3:4b-instruct-2507-q4_K_M"
+  mode: "plan"
+  allowWrite: false
+
+controlPlane:
+  enabled: true
+  replicaCount: 1
+  # For air-gapped environments, mirror images into your internal registry (e.g. Harbor / Artifactory):
+  # image:
+  #   repository: registry.internal.corp/pulsegrid/pulsegrid-control-plane
+  #   tag: "1.0.0"
+  #   pullPolicy: IfNotPresent
+  persistence:
+    enabled: true
+    size: 20Gi
+    storageClass: ""
+  env:
+    NODE_ENV: "production"
+    K8S_COLLECTOR: "auto"
+    PULSEGRID_DEPLOYMENT_MODE: "on-prem"
+    PULSEGRID_AUTH_REQUIRED: "true"
+    # Enterprise SSO (SAML 2.0 / OIDC) & JWT signing secret guidance:
+    # - Store PULSEGRID_JWT_SECRET and OIDC client secrets in a Kubernetes Secret referenced via
+    #   notifications.existingSecret (or External Secrets Operator / HashiCorp Vault).
+    # - Configure Okta / Microsoft Entra ID / Keycloak SAML 2.0 SP Metadata XML from:
+    #   https://pulsegrid.internal.corp/api/auth/saml/<provider-id>/metadata.xml
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      cpu: 1500m
+      memory: 1536Mi
+
+mcpServer:
+  enabled: true
+  replicaCount: 1
+  # image:
+  #   repository: registry.internal.corp/pulsegrid/pulsegrid-mcp-server
+  #   tag: "1.0.0"
+
+# For air-gapped environments, mirror the OTel Collector image as well:
+# otelCollector:
+#   image:
+#     repository: registry.internal.corp/otel/opentelemetry-collector-contrib
+#     tag: "0.114.0"

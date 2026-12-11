@@ -1,11 +1,39 @@
 nameOverride: ""
 fullnameOverride: ""
 
+# Deployment mode: "self-hosted" | "saas" | "on-prem"
+deploymentMode: "self-hosted"
+
 # Logical cluster name attached to Kubernetes telemetry and backend K8s collector
 clusterName: ""
 
 # Public base URL for alert notification console deep-links (e.g. https://pulsegrid.example.com)
 publicUrl: ""
+
+# Unified Ingress routing (/mcp -> mcp-server:4102, / -> control-plane:4101) with SSE-safe NGINX defaults
+ingress:
+  enabled: false
+  className: "nginx"
+  annotations: {}
+  hosts:
+    - host: "pulsegrid.example.com"
+      paths:
+        - path: "/"
+          pathType: "Prefix"
+  tls: []
+
+# Horizontal Pod Autoscaling (autoscaling/v2) for Control Plane & MCP Server
+autoscaling:
+  enabled: false
+  minReplicas: 2
+  maxReplicas: 10
+  targetCPUUtilizationPercentage: 70
+  targetMemoryUtilizationPercentage: 80
+
+# PodDisruptionBudget (policy/v1) for high-availability upgrades and node drains
+podDisruptionBudget:
+  enabled: false
+  minAvailable: 1
 
 # Optional API authentication token for Control Plane (/api/*)
 auth:

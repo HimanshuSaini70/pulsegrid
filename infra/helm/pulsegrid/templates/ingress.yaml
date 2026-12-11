@@ -1,0 +1,59 @@
+{{- if .Values.ingress.enabled }}
+{{- $defaultAnnotations := dict }}
+{{- if or (not .Values.ingress.className) (eq .Values.ingress.className "nginx") }}
+{{- $defaultAnnotations = dict
+  "nginx.ingress.kubernetes.io/proxy-buffering" "off"
+  "nginx.ingress.kubernetes.io/proxy-read-timeout" "3600"
+  "nginx.ingress.kubernetes.io/proxy-send-timeout" "3600"
+  "nginx.ingress.kubernetes.io/proxy-http-version" "1.1"
+}}
+{{- end }}
+{{- $annotations := merge (deepCopy (.Values.ingress.annotations | default dict)) $defaultAnnotations }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "pulsegrid.fullname" . }}
+  labels:
+    {{- include "pulsegrid.labels" . | nindent 4 }}
+    app.kubernetes.io/component: ingress
+  {{- with $annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- if .Values.ingress.className }}
+  ingressClassName: {{ .Values.ingress.className | quote }}
+  {{- end }}
+  {{- with .Values.ingress.tls }}
+  tls:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  rules:
+    {{- range .Values.ingress.hosts }}
+    - {{- if .host }}
+      host: {{ .host | quote }}
+      {{- end }}
+      http:
+        paths:
+          {{- if and $.Values.mcpServer.enabled $.Values.modules.mcp }}
+          - path: /mcp
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "pulsegrid.fullname" $ }}-mcp-server
+                port:
+                  number: {{ $.Values.mcpServer.service.port }}
+          {{- end }}
+          {{- if $.Values.controlPlane.enabled }}
+          {{- range (.paths | default (list (dict "path" "/" "pathType" "Prefix"))) }}
+          - path: {{ .path | default "/" }}
+            pathType: {{ .pathType | default "Prefix" }}
+            backend:
+              service:
+                name: {{ include "pulsegrid.fullname" $ }}-control-plane
+                port:
+                  number: {{ $.Values.controlPlane.service.apiPort }}
+          {{- end }}
+          {{- end }}
+    {{- end }}
+{{- end }}
