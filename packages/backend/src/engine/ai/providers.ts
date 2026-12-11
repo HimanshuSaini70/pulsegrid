@@ -307,11 +307,22 @@ export async function streamOpenAiChat(request: LlmChatRequest): Promise<LlmStre
     });
   }
 
+  if (res.status === 429 && baseUrl.includes('generativelanguage.googleapis.com') && settings.model !== 'gemini-flash-lite-latest') {
+    await res.body?.cancel().catch(() => {});
+    const fallbackPayload = JSON.stringify({ ...payload, model: 'gemini-flash-lite-latest' });
+    res = await fetch(endpoint, {
+      method: 'POST',
+      headers,
+      body: fallbackPayload,
+      signal: combinedSignal,
+    });
+  }
+
   if (!res.ok) {
     const errBody = await readErrorBody(res);
     if (res.status === 429) {
       throw new Error(
-        `LLM provider rate/quota limit exceeded (HTTP 429). Switch model or provider in AI Settings (e.g., local Ollama or 'none' for deterministic telemetry).`
+        `LLM provider rate/quota limit exceeded (HTTP 429). Switch model or provider in AI Settings (e.g., gemini-flash-lite-latest, local Ollama, or 'none' for deterministic telemetry).`
       );
     }
     throw new Error(`OpenAI API error (HTTP ${res.status}): ${errBody || res.statusText}`);
