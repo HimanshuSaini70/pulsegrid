@@ -13,6 +13,7 @@ import {
   Search,
   Server,
   ShieldAlert,
+  ShieldCheck,
   Sliders,
   Sparkles,
   Terminal,
@@ -883,6 +884,120 @@ curl -X PUT http://localhost:4101/api/ai/settings \\
   },
   "body": "{\\"probe\\":\\"pulsegrid\\"}",
   "tags": ["prod", "tier-1"]
+}`}
+            />
+          </div>
+        ),
+      },
+      {
+        id: 'enterprise-iam',
+        number: '13',
+        title: 'Enterprise IAM, OAuth 2.0 / OIDC, SAML 2.0 SSO & Custom RBAC',
+        summary: 'Native scrypt auth, Google/GitHub/Okta/Azure AD/Keycloak OAuth2 & OIDC, SAML 2.0 SP Metadata XML + ACS + group-to-role mapping, scoped pgk_ API keys, and PULSEGRID_AUTH_REQUIRED enforcement.',
+        keywords: ['iam', 'auth', 'sso', 'oauth', 'oauth2', 'oidc', 'saml', 'saml2', 'rbac', 'roles', 'users', 'api key', 'pgk_', 'okta', 'azure', 'keycloak', 'scrypt', 'metadata', 'acs'],
+        icon: ShieldCheck,
+        content: (
+          <div className="space-y-5">
+            <p className="text-sm leading-relaxed text-pg-muted">
+              PulseGrid includes full enterprise identity and access management at{' '}
+              <code className="rounded bg-pg-elevated px-1.5 py-0.5 font-mono text-cyan-300">
+                /console/users
+              </code>{' '}
+              and{' '}
+              <code className="rounded bg-pg-elevated px-1.5 py-0.5 font-mono text-cyan-300">
+                /login
+              </code>{' '}
+              with zero per-seat surcharges. Manage local users, federated SSO providers, custom
+              RBAC roles, scoped automation keys, and immutable authentication audit trails from a
+              single control plane.
+            </p>
+
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+              <div className="rounded-lg border border-pg-border bg-pg-bg p-4 space-y-1.5">
+                <h4 className="font-mono text-xs font-semibold text-emerald-400">
+                  1. Native Scrypt Auth &amp; Enforcement
+                </h4>
+                <p className="text-xs leading-relaxed text-pg-muted">
+                  Local accounts hash passwords with per-user salted <code className="text-cyan-300">scrypt</code>{' '}
+                  and issue signed HttpOnly session cookies. By default, local development allows
+                  frictionless access; enable strict authentication in production by setting{' '}
+                  <code className="text-amber-300">PULSEGRID_AUTH_REQUIRED=true</code>.
+                </p>
+              </div>
+              <div className="rounded-lg border border-pg-border bg-pg-bg p-4 space-y-1.5">
+                <h4 className="font-mono text-xs font-semibold text-cyan-400">
+                  2. OAuth 2.0 / OIDC Callback Setup
+                </h4>
+                <p className="text-xs leading-relaxed text-pg-muted">
+                  Configure Google, GitHub, Okta, Azure AD (Microsoft Entra ID), or Keycloak in{' '}
+                  <strong className="text-pg-text">Users &amp; SSO → SSO Providers</strong>. Register
+                  the callback URL{' '}
+                  <code className="text-cyan-300">
+                    https://&lt;your-host&gt;/api/auth/oauth/:providerId/callback
+                  </code>{' '}
+                  in your IdP and map default or group-derived RBAC roles.
+                </p>
+              </div>
+              <div className="rounded-lg border border-pg-border bg-pg-bg p-4 space-y-1.5">
+                <h4 className="font-mono text-xs font-semibold text-violet-400">
+                  3. SAML 2.0 SP Metadata XML, ACS &amp; Group Sync
+                </h4>
+                <p className="text-xs leading-relaxed text-pg-muted">
+                  Download PulseGrid&apos;s ready-to-import SP Metadata XML from{' '}
+                  <code className="text-cyan-300">GET /api/auth/saml/:providerId/metadata.xml</code>,
+                  point your IdP Assertion Consumer Service (ACS) to{' '}
+                  <code className="text-cyan-300">POST /api/auth/saml/:providerId/acs</code>, and
+                  configure IdP group-to-role mappings (e.g., <code className="text-emerald-300">sre-admins → admin</code>).
+                </p>
+              </div>
+              <div className="rounded-lg border border-pg-border bg-pg-bg p-4 space-y-1.5">
+                <h4 className="font-mono text-xs font-semibold text-amber-400">
+                  4. Custom RBAC &amp; Scoped pgk_ API Keys
+                </h4>
+                <p className="text-xs leading-relaxed text-pg-muted">
+                  Ships with 5 built-in roles (<code className="text-pg-text">owner</code>,{' '}
+                  <code className="text-pg-text">admin</code>, <code className="text-pg-text">sre</code>,{' '}
+                  <code className="text-pg-text">developer</code>,{' '}
+                  <code className="text-pg-text">viewer</code>) plus custom fine-grained permission
+                  roles. Issue prefixed <code className="text-cyan-300">pgk_...</code> API keys with
+                  explicit scopes and optional expiration for CI/CD, OTLP ingest, and MCP automation.
+                </p>
+              </div>
+            </div>
+
+            <CodeBlock
+              title="Production Authentication Enforcement &amp; Scoped API Key Usage"
+              language="bash"
+              code={`# Enforce authentication on all API & console routes in production
+export PULSEGRID_AUTH_REQUIRED=true
+export PULSEGRID_SESSION_SECRET="$(openssl rand -hex 32)"
+export PULSEGRID_PUBLIC_URL="https://observe.example.com"
+
+# Authenticate automated CI/CD or MCP calls with a scoped pgk_ API key
+curl -s https://observe.example.com/api/overview \\
+  -H "Authorization: Bearer pgk_live_your_scoped_key_here" | jq .
+
+# Download SAML 2.0 Service Provider Metadata XML for Okta / Azure AD / Keycloak
+curl -s https://observe.example.com/api/auth/saml/okta-prod/metadata.xml`}
+            />
+
+            <CodeBlock
+              title="Example SAML 2.0 Provider Payload with Group-to-Role Mapping"
+              language="json"
+              code={`{
+  "name": "Okta Production SAML",
+  "type": "saml2",
+  "enabled": true,
+  "entityId": "https://observe.example.com/api/auth/saml/okta-prod/metadata.xml",
+  "ssoUrl": "https://your-org.okta.com/app/pulsegrid/sso/saml",
+  "acsUrl": "https://observe.example.com/api/auth/saml/okta-prod/acs",
+  "defaultRole": "viewer",
+  "groupAttribute": "groups",
+  "groupRoleMapping": {
+    "platform-owners": "owner",
+    "sre-oncall": "sre",
+    "app-developers": "developer"
+  }
 }`}
             />
           </div>

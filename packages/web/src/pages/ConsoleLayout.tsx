@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom';
 import {
   Activity,
@@ -12,18 +12,24 @@ import {
   Home,
   LayoutDashboard,
   LayoutGrid,
+  LogIn,
+  LogOut,
   Menu,
   Plug,
   Server,
   Sliders,
   Sparkles,
   Target,
+  Users,
   X,
 } from 'lucide-react';
 import { usePulseGrid } from '../context/PulseGridContext';
 import { LogoutButton } from '../components/AuthGate';
 import { ThemeToggle } from '../components/ThemeToggle';
 import { CopilotDrawer } from '../components/ai/CopilotDrawer';
+import { AUTH_CHANGED_EVENT } from '../api/client';
+import { getAuthMe, logoutSession } from '../components/iam/api';
+import type { AuthMeResponse } from '../components/iam/types';
 import type { ChaosType, ModuleId } from '../types';
 import { fmtTime } from '../utils/format';
 
@@ -48,6 +54,7 @@ const NAV_ITEMS: NavItem[] = [
   { to: '/console/integrations', label: 'Integrations', icon: Plug },
   { to: '/console/modules', label: 'Plug & Play Modules', icon: Sliders },
   { to: '/console/mcp', label: 'AI MCP Studio', icon: Bot, moduleId: 'mcp' },
+  { to: '/console/users', label: 'Users & SSO', icon: Users },
 ];
 
 const CHAOS_OPTIONS: Array<{ value: ChaosType | 'clear'; label: string }> = [
@@ -74,7 +81,40 @@ export const ConsoleLayout: React.FC = () => {
   const [chaosBusy, setChaosBusy] = useState(false);
   const [demoBusy, setDemoBusy] = useState(false);
   const [aiDrawerOpen, setAiDrawerOpen] = useState(false);
+  const [authMe, setAuthMe] = useState<AuthMeResponse | null>(null);
+  const [signingOut, setSigningOut] = useState(false);
   const isAiPage = location.pathname.startsWith('/console/ai');
+
+  useEffect(() => {
+    let active = true;
+    const loadMe = () => {
+      getAuthMe()
+        .then((res) => {
+          if (active) setAuthMe(res);
+        })
+        .catch(() => {
+          if (active) setAuthMe(null);
+        });
+    };
+    loadMe();
+    window.addEventListener(AUTH_CHANGED_EVENT, loadMe);
+    return () => {
+      active = false;
+      window.removeEventListener(AUTH_CHANGED_EVENT, loadMe);
+    };
+  }, []);
+
+  const handleIamSignOut = async () => {
+    setSigningOut(true);
+    try {
+      await logoutSession();
+      setAuthMe((prev) => (prev ? { ...prev, authenticated: false, user: null, role: null } : null));
+    } catch {
+      // ignore sign-out network errors
+    } finally {
+      setSigningOut(false);
+    }
+  };
 
   const activeChaosType = overview?.activeChaos?.type ?? 'clear';
   const demoEnabled = overview?.demoWorkloadEnabled ?? false;
@@ -167,6 +207,48 @@ export const ConsoleLayout: React.FC = () => {
 
       {/* Bottom Links */}
       <div className="space-y-2 border-t border-pg-border p-3">
+        {/* Compact Account / Sign In Pill */}
+        {authMe?.user ? (
+          <div className="flex items-center justify-between gap-2 rounded-lg border border-pg-border bg-pg-surface px-2.5 py-2 text-[11px]">
+            <Link
+              to="/console/users"
+              onClick={() => setMobileOpen(false)}
+              className="flex min-w-0 items-center gap-2 hover:opacity-90"
+            >
+              <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-emerald-500/35 bg-emerald-500/15 font-mono text-[10px] font-bold text-emerald-300">
+                {(authMe.user.name || authMe.user.email || 'U').slice(0, 2).toUpperCase()}
+              </div>
+              <div className="min-w-0">
+                <div className="truncate font-semibold leading-tight text-pg-text">
+                  {authMe.user.name}
+                </div>
+                <div className="truncate font-mono text-[9px] text-pg-subtle">
+                  {authMe.role?.name || authMe.user.roleName || authMe.user.roleId}
+                </div>
+              </div>
+            </Link>
+            <button
+              type="button"
+              disabled={signingOut}
+              onClick={handleIamSignOut}
+              title="Sign Out"
+              aria-label="Sign Out"
+              className="shrink-0 rounded-md p-1 text-pg-muted hover:bg-rose-500/10 hover:text-rose-400 cursor-pointer"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        ) : (
+          <Link
+            to="/login"
+            onClick={() => setMobileOpen(false)}
+            className="flex items-center justify-center gap-1.5 rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-2 text-[11px] font-semibold text-emerald-300 transition hover:bg-emerald-500/20"
+          >
+            <LogIn className="h-3.5 w-3.5" />
+            <span>Sign In / SSO</span>
+          </Link>
+        )}
+
         <div className="rounded-lg border border-pg-border bg-pg-surface p-2.5 text-[11px]">
           <div className="flex items-center justify-between text-pg-muted">
             <span>OTLP HTTP</span>

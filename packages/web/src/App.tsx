@@ -19,6 +19,8 @@ import { IntegrationsPage } from './pages/IntegrationsPage';
 import { McpStudioPage } from './pages/McpStudioPage';
 import DashboardsPage from './pages/DashboardsPage';
 import AiCopilotPage from './pages/AiCopilotPage';
+import LoginPage from './pages/LoginPage';
+import UsersPage from './pages/UsersPage';
 
 const RouteGuard: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const location = useLocation();
@@ -34,6 +36,7 @@ export const App: React.FC = () => {
             <Routes>
               <Route path="/" element={<LandingPage />} />
               <Route path="/docs" element={<DocsPage />} />
+              <Route path="/login" element={<LoginPage />} />
               <Route path="/console" element={<ConsoleLayout />}>
                 <Route
                   index
@@ -136,6 +139,14 @@ export const App: React.FC = () => {
                   element={
                     <RouteGuard>
                       <McpStudioPage />
+                    </RouteGuard>
+                  }
+                />
+                <Route
+                  path="users"
+                  element={
+                    <RouteGuard>
+                      <UsersPage />
                     </RouteGuard>
                   }
                 />

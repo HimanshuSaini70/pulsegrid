@@ -1,9 +1,24 @@
 import crypto from 'node:crypto';
 import type { NextFunction, Request, Response } from 'express';
+import {
+  type AuthenticatedPrincipal,
+  type IamPermission,
+  recordAuditEvent,
+  verifyApiKeyToken,
+  verifySessionToken,
+} from '../engine/iam/index.js';
+
+export interface AuthedRequest extends Request {
+  iamUser?: AuthenticatedPrincipal;
+}
 
 export function getConfiguredApiToken(): string | null {
   const token = process.env.PULSEGRID_API_TOKEN?.trim();
   return token && token.length > 0 ? token : null;
+}
+
+export function isAuthRequired(): boolean {
+  return process.env.PULSEGRID_AUTH_REQUIRED === 'true' || Boolean(getConfiguredApiToken());
 }
 
 function timingSafeEquals(a: string, b: string): boolean {
@@ -13,7 +28,7 @@ function timingSafeEquals(a: string, b: string): boolean {
   return crypto.timingSafeEqual(bufA, bufB);
 }
 
-function parseCookieValue(cookieHeader: string | undefined, name: string): string | null {
+export function parseCookieValue(cookieHeader: string | undefined, name: string): string | null {
   if (!cookieHeader) return null;
   const parts = cookieHeader.split(';');
   for (const part of parts) {
@@ -37,6 +52,20 @@ function isSseRoute(req: Request): boolean {
   return (
     req.path === '/stream' ||
     /^\/k8s\/pods\/[^/]+\/[^/]+\/logs\/stream$/.test(req.path)
+  );
+}
+
+function isPublicAuthPath(pathname: string): boolean {
+  const p = pathname.startsWith('/api/') ? pathname.slice(4) : pathname;
+  return (
+    p === '/health' ||
+    p === '/auth/check' ||
+    p === '/auth/me' ||
+    p === '/auth/login' ||
+    p === '/auth/register' ||
+    p === '/auth/logout' ||
+    p.startsWith('/auth/oauth/') ||
+    p.startsWith('/auth/saml/')
   );
 }
 
@@ -70,11 +99,49 @@ export function isRequestAuthenticated(req: Request, expectedToken: string): boo
   return timingSafeEquals(provided, expectedToken);
 }
 
+export function resolveIamPrincipal(req: Request): AuthenticatedPrincipal | null {
+  const authed = req as AuthedRequest;
+  if (authed.iamUser) return authed.iamUser;
+
+  const headers = req.headers || {};
+  const authHeader = headers.authorization;
+  if (typeof authHeader === 'string') {
+    const match = /^Bearer\s+(.+)$/i.exec(authHeader.trim());
+    if (match && match[1]) {
+      const bearer = match[1].trim();
+      if (bearer.startsWith('pgk_')) {
+        const principal = verifyApiKeyToken(bearer);
+        if (principal) {
+          authed.iamUser = principal;
+          return principal;
+        }
+      } else if (bearer.split('.').length === 3) {
+        const principal = verifySessionToken(bearer);
+        if (principal) {
+          authed.iamUser = principal;
+          return principal;
+        }
+      }
+    }
+  }
+
+  const sessionCookie = parseCookieValue(headers.cookie, 'pg_session');
+  if (sessionCookie) {
+    const principal = verifySessionToken(sessionCookie);
+    if (principal) {
+      authed.iamUser = principal;
+      return principal;
+    }
+  }
+
+  return null;
+}
+
 export function authMiddleware(req: Request, res: Response, next: NextFunction): void {
-  const expected = getConfiguredApiToken();
-  if (!expected) {
-    next();
-    return;
+  try {
+    resolveIamPrincipal(req);
+  } catch {
+    // Ignore malformed credentials during passive resolution
   }
 
   if (req.method === 'OPTIONS') {
@@ -82,15 +149,79 @@ export function authMiddleware(req: Request, res: Response, next: NextFunction):
     return;
   }
 
-  if (req.path === '/health' || req.path === '/auth/check') {
+  if (isPublicAuthPath(req.path || '')) {
     next();
     return;
   }
 
-  if (isRequestAuthenticated(req, expected)) {
-    next();
+  const authed = req as AuthedRequest;
+  const expected = getConfiguredApiToken();
+
+  if (expected) {
+    if (isRequestAuthenticated(req, expected) || authed.iamUser) {
+      next();
+      return;
+    }
+    res.status(401).json({ error: 'unauthorized' });
     return;
   }
 
-  res.status(401).json({ error: 'unauthorized' });
+  if (process.env.PULSEGRID_AUTH_REQUIRED === 'true') {
+    if (authed.iamUser) {
+      next();
+      return;
+    }
+    res.status(401).json({ error: 'unauthorized' });
+    return;
+  }
+
+  next();
+}
+
+export function requirePermission(permission: IamPermission) {
+  return (req: Request, res: Response, next: NextFunction): void => {
+    const authed = req as AuthedRequest;
+    let principal: AuthenticatedPrincipal | null = authed.iamUser ?? null;
+    if (!principal) {
+      try {
+        principal = resolveIamPrincipal(req);
+      } catch {
+        principal = null;
+      }
+    }
+
+    if (principal) {
+      if (principal.permissions.includes(permission)) {
+        next();
+        return;
+      }
+      recordAuditEvent({
+        actorEmail: principal.user.email,
+        actorId: principal.user.id,
+        action: 'permission.denied',
+        target: permission,
+        detail: `Denied ${req.method} ${req.originalUrl || req.path}: missing '${permission}'`,
+        ip: req.ip,
+        status: 'denied',
+      });
+      res.status(403).json({
+        error: 'forbidden',
+        requiredPermission: permission,
+      });
+      return;
+    }
+
+    const expected = getConfiguredApiToken();
+    if (expected && isRequestAuthenticated(req, expected)) {
+      next();
+      return;
+    }
+
+    if (process.env.PULSEGRID_AUTH_REQUIRED === 'true') {
+      res.status(401).json({ error: 'unauthorized' });
+      return;
+    }
+
+    next();
+  };
 }

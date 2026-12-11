@@ -55,6 +55,7 @@ import {
 } from './middleware/auth.js';
 import { registerAiRoutes } from './routes/aiRoutes.js';
 import { registerAlertRoutes } from './routes/alertRoutes.js';
+import { registerIamRoutes } from './routes/iamRoutes.js';
 import { registerSloRoutes } from './routes/sloRoutes.js';
 import { maskMonitorHeaders, registerUptimeRoutes } from './routes/uptimeRoutes.js';
 import { REPO_ROOT, store } from './store.js';
@@ -718,6 +719,7 @@ registerNotificationRoutes(app);
 // ---------------------------------------------------------------------------
 registerDashboardRoutes(app);
 registerAiRoutes(app);
+registerIamRoutes(app);
 
 // ---------------------------------------------------------------------------
 // RCA, Chaos Injection, Settings

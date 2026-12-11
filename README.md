@@ -313,6 +313,12 @@ PulseGrid includes a stateful alerting engine and multi-provider notification di
 - **Pluggable Free Local & Cloud Providers:** Defaults to free local **Ollama** (`qwen3:4b-instruct-2507-q4_K_M` at `http://localhost:11434`), and supports any **OpenAI-compatible** endpoint (including Gemini's OpenAI endpoint `https://generativelanguage.googleapis.com/v1beta/openai` with `gemini-flash-latest` and `thought_signature` preservation, OpenAI, Groq, OpenRouter, vLLM, LM Studio) or **`none`** (deterministic data-only summaries).
 - **1-Command Quick Connect Onboarding:** Open `/console/integrations` to pick your stack (Node.js, Python, Go, Java, Kubernetes `kind`/`GKE`/`EKS`/`AKS`, Docker/VM, Postgres/Redis), copy a single pre-filled command pointing at your live OTLP endpoint, and click **Verify Telemetry**.
 
+## Enterprise User Management, OAuth 2.0 / OIDC, SAML 2.0 SSO & Custom RBAC
+
+- **Authentication:** Supports **Native Auth** (`scrypt` salted password hashing + HMAC-SHA256 HttpOnly JWT sessions), **OAuth 2.0 / OIDC** (Authorization Code + PKCE S256 for Google, GitHub, Okta, Azure AD / Entra ID, Keycloak, or any custom OIDC IdP), and **SAML 2.0 Service Provider** (live SP Metadata XML at `/api/auth/saml/:id/metadata.xml`, deflated `AuthnRequest`, ACS callback with XXE defense & group-to-role JIT provisioning).
+- **Roles & Granular Permissions:** 5 built-in roles (`owner`, `admin`, `sre`, `developer`, `viewer`) + **Custom Roles** across 20 granular permissions, scoped **API Keys (`pgk_...`)** hashed with SHA-256, Organization SSO enforcement, and a persistent `0600` **Security Audit Log** (`/console/users`).
+- **SaaS & Self-Hosted Pricing Model:** Open-source Community self-hosted (`$0` forever), Starter Cloud (`$0/mo`), Pro Cloud (`$19/mo + $0.15/GB` with unlimited seats/hosts), and Enterprise/BYOC (`$199/mo + $0.10/GB` with SAML 2.0, Custom RBAC, and Dedicated VPC). Interactive savings calculator available on the landing page (`/`).
+
 ---
 
 ## AI-Agent MCP Integration

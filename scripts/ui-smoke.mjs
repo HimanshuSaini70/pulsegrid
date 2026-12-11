@@ -39,6 +39,8 @@ function applyThemeSuffix(filename) {
 
 function routeToFilename(route) {
   if (route === '/') return applyThemeSuffix('00-landing.png');
+  if (route === '/login') return applyThemeSuffix('login.png');
+  if (route === '/console/users') return applyThemeSuffix('console-users.png');
   if (route === '/console/alerts?tab=channels') return applyThemeSuffix('alerts-channels.png');
   if (route === '/console/logs') return applyThemeSuffix('logs-explorer.png');
   if (route === '/console/dashboards') return applyThemeSuffix('dashboards-list.png');
@@ -74,6 +76,7 @@ async function main() {
   const routes = [
     '/',
     '/docs',
+    '/login',
     '/console',
     '/console/dashboards',
     '/console/dashboards/builtin-service-overview',
@@ -94,6 +97,7 @@ async function main() {
     '/console/alerts?tab=deliveries',
     '/console/integrations',
     '/console/mcp',
+    '/console/users',
     '__DYNAMIC_TRACE__',
   ];
 
@@ -197,7 +201,8 @@ async function main() {
       if (pageErrors.length > 0) reasons.push(`pageerror(${pageErrors.length}): ${pageErrors[0]}`);
       if (consoleErrors.length > 0) reasons.push(`console.error(${consoleErrors.length}): ${consoleErrors[0]}`);
       if (boundaryTriggered) reasons.push('ErrorBoundary fallback rendered');
-      if (textLen < 200) reasons.push(`body text too short (${textLen} < 200)`);
+      const minChars = route === '/login' ? 100 : 200;
+      if (textLen < minChars) reasons.push(`body text too short (${textLen} < ${minChars})`);
       if (actualTheme !== THEME) reasons.push(`expected dataset.theme="${THEME}", got "${actualTheme}"`);
 
       const passed = reasons.length === 0;
