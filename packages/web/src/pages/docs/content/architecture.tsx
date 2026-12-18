@@ -361,13 +361,13 @@ const ArchitecturePage: React.FC = () => (
         ],
         [
           <Strong>Traces &amp; Spans</Strong>,
-          'In-memory ring buffer indexed by traceId &amp; service',
+          'In-memory ring buffer indexed by traceId & service',
           'ClickHouse (ZSTD compression) + S3 / R2 cold archive tier',
         ],
         [
           <Strong>Metrics</Strong>,
-          'In-memory time-series rollups &amp; RED summaries',
-          'ClickHouse (ZSTD compression) with downsampling &amp; TTLs',
+          'In-memory time-series rollups & RED summaries',
+          'ClickHouse (ZSTD compression) with downsampling & TTLs',
         ],
         [
           <Strong>Users, Roles &amp; SSO</Strong>,
@@ -381,12 +381,12 @@ const ArchitecturePage: React.FC = () => (
           <>
             Local JSON files (<C>0600</C> permissions) on PVC / disk
           </>,
-          'PostgreSQL 16 with automated backups &amp; point-in-time recovery',
+          'PostgreSQL 16 with automated backups & point-in-time recovery',
         ],
         [
           <Strong>Sessions &amp; Rate Limits</Strong>,
           'In-process memory maps (single control plane instance)',
-          'Redis for horizontally scaled API replicas &amp; ingest quotas',
+          'Redis for horizontally scaled API replicas & ingest quotas',
         ],
       ]}
     />
