@@ -9,6 +9,7 @@ import { usePulseGrid } from '../context/PulseGridContext';
 import type { ChaosType } from '../types';
 import { FeatureSettingsPanel } from './ModulesPage';
 import { McpSettingsPanel } from './McpStudioPage';
+import { RetentionCompliancePanel } from '../components/settings/RetentionCompliancePanel';
 import UsersPage from './UsersPage';
 
 // ---------------------------------------------------------------------------
@@ -74,7 +75,7 @@ export function canUseDemoTools(
 // Tabs
 // ---------------------------------------------------------------------------
 
-type SettingsTab = 'features' | 'access' | 'mcp' | 'demo';
+type SettingsTab = 'features' | 'access' | 'retention' | 'mcp' | 'demo';
 
 interface TabDef {
   id: SettingsTab;
@@ -85,6 +86,7 @@ interface TabDef {
 const TABS: TabDef[] = [
   { id: 'features', label: 'Features' },
   { id: 'access', label: 'Access & SSO' },
+  { id: 'retention', label: 'Retention & compliance' },
   { id: 'mcp', label: 'AI agents & MCP' },
   { id: 'demo', label: 'Demo tools', adminOnly: true },
 ];
@@ -92,7 +94,13 @@ const TABS: TabDef[] = [
 const DEFAULT_TAB: SettingsTab = 'features';
 
 function isSettingsTab(value: string | null): value is SettingsTab {
-  return value === 'features' || value === 'access' || value === 'mcp' || value === 'demo';
+  return (
+    value === 'features' ||
+    value === 'access' ||
+    value === 'retention' ||
+    value === 'mcp' ||
+    value === 'demo'
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -380,6 +388,7 @@ export const SettingsPage: React.FC = () => {
       >
         {activeTab === 'features' && <FeatureSettingsPanel canEdit={!isDemoViewer} />}
         {activeTab === 'access' && <UsersPage />}
+        {activeTab === 'retention' && <RetentionCompliancePanel />}
         {activeTab === 'mcp' && <McpSettingsPanel />}
         {activeTab === 'demo' && showDemo && <DemoToolsPanel />}
       </div>

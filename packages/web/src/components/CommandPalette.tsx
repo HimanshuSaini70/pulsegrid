@@ -16,6 +16,7 @@ import {
   Search,
   Server,
   Settings,
+  ShieldCheck,
   Sliders,
   Sparkles,
   Sun,
@@ -193,6 +194,15 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         keywords: ['users', 'iam', 'rbac', 'roles', 'saml', 'oauth', 'oidc', 'sso', 'api keys', 'audit', 'invite'],
         icon: Users,
         run: () => go('/console/settings?tab=access'),
+      },
+      {
+        id: 'nav-settings-retention',
+        label: 'Retention & compliance',
+        subtitle: 'Data retention, PII redaction, legal hold and readiness',
+        group: 'Settings',
+        keywords: ['retention', 'compliance', 'soc2', 'iso', 'gdpr', 'hipaa', 'pci', 'pii', 'redaction', 'legal hold', 'purge', 'evidence', 'ttl'],
+        icon: ShieldCheck,
+        run: () => go('/console/settings?tab=retention'),
       },
       {
         id: 'nav-settings-mcp',

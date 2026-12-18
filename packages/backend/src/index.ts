@@ -15,6 +15,10 @@ import {
   startExternalBackendPoller,
   stopExternalBackendPoller,
 } from './connectors/externalBackends.js';
+import {
+  startRetentionScheduler,
+  stopRetentionScheduler,
+} from './engine/compliance/index.js';
 import { startTsdbRecorder, stopTsdbRecorder } from './engine/dashboards/index.js';
 import {
   startNotificationDispatcher,
@@ -43,6 +47,7 @@ async function bootstrap(): Promise<void> {
   startExternalBackendPoller();
   startNotificationDispatcher();
   startTsdbRecorder();
+  startRetentionScheduler();
 
   // Keep OTLP service aggregation and metric series synchronized every 5s
   const otlpSyncTimer = setInterval(() => {
@@ -86,6 +91,7 @@ async function bootstrap(): Promise<void> {
     stopExternalBackendPoller();
     stopNotificationDispatcher();
     stopTsdbRecorder();
+    stopRetentionScheduler();
     stopSloRecorder();
 
     for (const client of activeSseClients) {

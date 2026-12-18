@@ -65,6 +65,7 @@ const VIEWER_BLOCKED_MUTATION_PREFIXES = [
   '/silences',
   '/dashboards',
   '/iam',
+  '/compliance',
   '/modules',
   '/integrations',
   '/chaos',

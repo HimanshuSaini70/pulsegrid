@@ -10,6 +10,7 @@ import { refreshOtlpServices } from './engine/serviceAggregator.js';
 import { authMiddleware } from './middleware/auth.js';
 import { registerAiRoutes } from './routes/aiRoutes.js';
 import { registerAlertRoutes } from './routes/alertRoutes.js';
+import { registerComplianceRoutes } from './routes/complianceRoutes.js';
 import { registerConfigRoutes } from './routes/configRoutes.js';
 import { registerCorrelateRoutes } from './routes/correlateRoutes.js';
 import { registerIamRoutes } from './routes/iamRoutes.js';
@@ -51,6 +52,7 @@ export function createApp(): Express {
   registerDashboardRoutes(app);
   registerAiRoutes(app);
   registerIamRoutes(app);
+  registerComplianceRoutes(app);
   registerCorrelateRoutes(app);
   registerMcpRoutes(app);
 
