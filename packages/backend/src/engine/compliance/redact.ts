@@ -11,7 +11,7 @@ export const DEFAULT_PII_REDACTION: PiiRedactionConfig = {
 // ReDoS-safe, bounded patterns without nested quantifiers
 const BEARER_TOKEN_RE = /\b(Bearer\s+)[A-Za-z0-9\-._~+/]+=*/gi;
 const PULSEGRID_KEY_RE = /\bpgk_[A-Za-z0-9_-]{8,128}\b/g;
-const SK_KEY_RE = /\bsk-[A-Za-z0-9_-]{16,128}\b/g;
+const SK_KEY_RE = /\bsk[-_][A-Za-z0-9_-]{12,128}\b/g;
 const SLACK_TOKEN_RE = /\bxox[bpa]-[A-Za-z0-9-]{10,128}\b/g;
 const AWS_KEY_RE = /\bAKIA[0-9A-Z]{16}\b/g;
 const JSON_PASSWORD_RE = /("password"\s*:\s*")([^"]{0,256})(")/gi;

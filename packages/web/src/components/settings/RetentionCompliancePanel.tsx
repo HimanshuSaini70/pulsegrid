@@ -86,6 +86,8 @@ interface FrameworkStatus {
   id: string;
   name: string;
   readinessPct: number;
+  passingCount?: number;
+  warningCount?: number;
   passCount?: number;
   warnCount?: number;
   failCount?: number;
@@ -93,6 +95,7 @@ interface FrameworkStatus {
   passed?: number;
   warned?: number;
   failed?: number;
+  totalChecks?: number;
   total?: number;
 }
 
@@ -1066,9 +1069,9 @@ export const RetentionCompliancePanel: React.FC = () => {
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
             {frameworks.map((fw) => {
               const pct = Math.max(0, Math.min(100, Math.round(fw.readinessPct ?? 0)));
-              const pass = fw.passCount ?? fw.passed ?? 0;
-              const warn = fw.warnCount ?? fw.warned ?? 0;
-              const action = fw.failCount ?? fw.actionRequiredCount ?? fw.failed ?? 0;
+              const pass = fw.passingCount ?? fw.passCount ?? fw.passed ?? 0;
+              const warn = fw.warningCount ?? fw.warnCount ?? fw.warned ?? 0;
+              const action = fw.actionRequiredCount ?? fw.failCount ?? fw.failed ?? 0;
               const barColor =
                 pct >= 85 ? 'bg-emerald-500' : pct >= 60 ? 'bg-amber-500' : 'bg-rose-500';
               return (
