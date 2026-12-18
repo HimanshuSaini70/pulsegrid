@@ -1,5 +1,6 @@
 import { DOC_GROUPS, type DocGroupId, type DocPageDef } from '../types';
 import { getStartedPages } from './getStarted';
+import { architecturePages } from './architecture';
 import { installServerPages } from './installServer';
 import { distroPages } from './distros';
 import { sendDataPages } from './sendData';
@@ -12,6 +13,7 @@ export type { DocGroupId, DocPageDef };
 
 export const ALL_DOC_PAGES: DocPageDef[] = [
   ...getStartedPages,
+  ...architecturePages,
   ...installServerPages,
   ...distroPages,
   ...sendDataPages,

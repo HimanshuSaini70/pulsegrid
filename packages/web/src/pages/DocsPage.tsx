@@ -170,6 +170,12 @@ const DocsHome: React.FC = () => (
         >
           <span>How PulseGrid works</span>
         </Link>
+        <Link
+          to="/docs/architecture"
+          className="inline-flex items-center gap-1.5 rounded-lg border border-pg-border bg-pg-surface px-4 py-2 text-sm font-medium text-pg-muted transition hover:border-pg-accent/50 hover:bg-pg-hover hover:text-pg-text"
+        >
+          <span>Architecture &amp; cost guide</span>
+        </Link>
       </div>
     </div>
 
