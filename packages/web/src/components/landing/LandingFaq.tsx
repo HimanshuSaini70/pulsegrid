@@ -8,34 +8,34 @@ interface FaqItem {
 
 const FAQ_ITEMS: FaqItem[] = [
   {
-    question: 'Is it really free?',
+    question: 'Is Community really free forever?',
     answer:
-      'Yes. The Community edition is open source under Apache-2.0 and includes every feature, with no limits on users or hosts. You only pay for the infrastructure you run it on.',
+      'Yes. Community is open source under Apache-2.0 and includes core OpenTelemetry observability (metrics, logs, traces, Kubernetes explorer, SLOs, alerts, and Read-Only AI Copilot) for up to 5 users and unlimited hosts. You only pay for the server you run it on.',
   },
   {
-    question: "What's the difference between Community and Dedicated Cloud?",
+    question: "What's the difference between Community, SaaS Cloud, and Enterprise?",
     answer:
-      'It is the same software. With Community you install and operate it yourself. With Dedicated Cloud we run a private instance for you on its own subdomain and take care of upgrades, daily backups and email support.',
+      'Community is self-hosted for small teams. SaaS Cloud adds a managed dedicated instance, unlimited users, OAuth 2.0/OIDC SSO, all 9 notification channels (including PagerDuty, Opsgenie, and Teams), AI Plan Mode, PII redaction, and daily backups. Enterprise adds SAML 2.0 SSO with enforcement, custom RBAC roles, Legal Hold, 5-framework compliance evidence exports, AI Scoped Action Mode, BYOC/air-gapped deployment, and a 99.9% uptime SLA.',
   },
   {
-    question: 'Do you charge per user or per host?',
+    question: 'Do you charge per user or per host on SaaS Cloud?',
     answer:
-      'No. Community is free. Dedicated Cloud is priced on telemetry volume only: $299 per month includes 200 GB, then $0.20 per GB. Invite your whole team and monitor as many hosts as you like.',
+      'No. SaaS Cloud is priced on telemetry volume only: $299 per month includes 200 GB, then $0.20 per GB. Invite your entire engineering team and monitor as many hosts and Kubernetes nodes as you like.',
   },
   {
     question: 'Can I bring my own LLM or run the AI copilot offline?',
     answer:
-      'Yes. The copilot works with Gemini, any OpenAI-compatible API, or a local model through Ollama. On a self-hosted install with Ollama, prompts and telemetry stay on your network. The copilot is optional and can be left off entirely.',
+      'Yes. The copilot works with Gemini, any OpenAI-compatible API, or a local model through Ollama. On a self-hosted or air-gapped install with Ollama, prompts and telemetry stay on your network. The copilot is optional and can be disabled entirely.',
   },
   {
     question: 'Where is my data stored?',
     answer:
-      'When you self-host, everything stays on your own infrastructure and nothing is sent to us. On Dedicated Cloud, your data lives in an instance dedicated to your organization and is not shared with other customers. Contact us if you have data-residency requirements.',
+      'When you self-host, everything stays on your own infrastructure and nothing is sent to us. On SaaS Cloud, your data lives in an instance dedicated to your organization and is not shared with other customers. Enterprise customers can choose their region or deploy BYOC inside their own VPC.',
   },
   {
     question: 'How do I migrate from Datadog?',
     answer:
-      'PulseGrid is OpenTelemetry-native, so you point your existing OpenTelemetry SDKs or Collector at PulseGrid. If you use the Datadog agent today, you will need to switch to OpenTelemetry instrumentation. Datadog-agent-specific features, such as its integrations, monitors and dashboards, do not carry over and need to be recreated.',
+      'PulseGrid is OpenTelemetry-native, so you point your existing OpenTelemetry SDKs or Collector at PulseGrid. If you use the Datadog agent today, you will need to switch to OpenTelemetry instrumentation. Datadog-agent-specific features, such as its proprietary integrations, monitors, and dashboards, do not carry over and need to be recreated.',
   },
 ];
 

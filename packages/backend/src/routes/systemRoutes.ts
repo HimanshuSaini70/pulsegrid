@@ -1,4 +1,5 @@
 import type { Express, Request, Response } from 'express';
+import { getEditionEntitlements } from '../engine/edition.js';
 import {
   getConfiguredApiToken,
   isAuthRequired,
@@ -16,6 +17,10 @@ export function registerSystemRoutes(app: Express): void {
   // -------------------------------------------------------------------------
   // Health & Auth Check & Overview & SSE Stream
   // -------------------------------------------------------------------------
+  app.get('/api/system/edition', (_req: Request, res: Response) => {
+    res.json(getEditionEntitlements());
+  });
+
   app.get('/api/health', (_req: Request, res: Response) => {
     res.json({
       status: 'ok',
