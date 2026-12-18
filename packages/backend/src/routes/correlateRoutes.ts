@@ -393,6 +393,43 @@ export function buildCorrelationResponse(
   };
 }
 
+/** Number of most recent metric points exposed by (and used to compute) the public showcase. */
+const SHOWCASE_WINDOW_POINTS = 24;
+
+interface RateSample {
+  rps: number;
+  errorRate: number;
+}
+
+/**
+ * Request-volume weighted error rate (percent) across samples.
+ * Falls back to an unweighted mean when no sample carries traffic.
+ * Returns null when there are no usable samples.
+ */
+function weightedErrorRatePct(samples: RateSample[]): number | null {
+  const usable = samples.filter(
+    (s) => Number.isFinite(s.errorRate) && Number.isFinite(s.rps) && s.rps >= 0
+  );
+  if (usable.length === 0) return null;
+  const totalRps = usable.reduce((sum, s) => sum + s.rps, 0);
+  if (totalRps > 0) {
+    return usable.reduce((sum, s) => sum + s.errorRate * s.rps, 0) / totalRps;
+  }
+  return usable.reduce((sum, s) => sum + s.errorRate, 0) / usable.length;
+}
+
+/**
+ * Public "availability" is the request success rate of instrumented services:
+ * 100 − traffic-weighted error rate, clamped to [0, 100] with 2 decimals.
+ * External synthetic uptime monitors are intentionally excluded so that an
+ * unrelated probe target can never skew the marketing preview.
+ */
+function computeRequestSuccessPct(recentPoints: RateSample[]): number {
+  const errorPct =
+    weightedErrorRatePct(store.serviceStats) ?? weightedErrorRatePct(recentPoints) ?? 0;
+  return round2(Math.min(100, Math.max(0, 100 - errorPct)));
+}
+
 export function buildPublicShowcase(): PublicShowcaseResponse {
   const latestMetric = store.metricSeries[store.metricSeries.length - 1];
   const servicesCount = store.serviceStats.length;
@@ -420,19 +457,14 @@ export function buildPublicShowcase(): PublicShowcaseResponse {
         )
       : round2(latestMetric?.errorRate ?? 0);
 
-  const availabilityPct =
-    store.uptimeMonitors.length > 0
-      ? round2(
-          store.uptimeMonitors.reduce((acc, m) => acc + m.uptime24h, 0) /
-            store.uptimeMonitors.length
-        )
-      : round2(Math.max(0, 100 - errorRatePct));
+  const recentPoints = store.metricSeries.slice(-SHOWCASE_WINDOW_POINTS);
+  const availabilityPct = computeRequestSuccessPct(recentPoints);
 
   const openIncidents = store.incidents.filter(
     (i) => i.status === 'firing' || i.status === 'acknowledged'
   ).length;
 
-  const series = store.metricSeries.slice(-24).map((pt) => ({
+  const series = recentPoints.map((pt) => ({
     ts: pt.ts,
     p50: pt.p50,
     p95: pt.p95,

@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
-  AlertTriangle,
   Bell,
   BellOff,
   Check,
@@ -9,21 +8,20 @@ import {
   Copy,
   Edit3,
   GitMerge,
-  History,
   Loader2,
   Plus,
   RefreshCw,
   Search,
   Send,
-  ShieldAlert,
   Sparkles,
-  Terminal,
   Trash2,
   UserCheck,
+  X,
 } from 'lucide-react';
 import { api } from '../api/client';
 import { Badge } from '../components/Badge';
 import { CodeBlock } from '../components/CodeBlock';
+import { PageHeader, pageButtonPrimary, pageButtonSecondary } from '../components/PageHeader';
 import { ChannelEditorModal } from '../components/alerts/ChannelEditorModal';
 import { IncidentDetailDrawer } from '../components/alerts/IncidentDetailDrawer';
 import { RoutingPolicyModal } from '../components/alerts/RoutingPolicyModal';
@@ -54,6 +52,31 @@ import type {
 import { fmt, fmtTime } from '../utils/format';
 
 type AlertsTab = 'incidents' | 'rules' | 'channels' | 'routing' | 'silences' | 'deliveries';
+
+/** Max delivery-log rows fetched for the Delivery log tab and the 24h failure count. */
+const DELIVERY_FETCH_LIMIT = 150;
+
+const primaryButton = pageButtonPrimary;
+const smallPrimaryButton =
+  'pg-btn-primary inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium cursor-pointer';
+const inputClass =
+  'rounded-md border border-pg-border bg-pg-bg px-2.5 py-1.5 text-sm text-pg-text placeholder:text-pg-subtle outline-none focus:border-pg-accent/60';
+const rowButton =
+  'inline-flex items-center gap-1 rounded-md border border-pg-border bg-pg-surface px-2 py-1 text-xs font-medium text-pg-text hover:bg-pg-hover disabled:opacity-50 cursor-pointer';
+const rowDangerButton =
+  'inline-flex items-center gap-1 rounded-md border border-pg-border bg-pg-surface px-2 py-1 text-xs font-medium text-rose-400 hover:border-rose-500/40 hover:bg-rose-500/10 disabled:opacity-50 cursor-pointer';
+
+function toggleTrackClass(on: boolean): string {
+  return `relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border transition disabled:opacity-50 ${
+    on ? 'border-pg-accent/60 bg-pg-accent' : 'border-pg-border-strong bg-pg-elevated'
+  }`;
+}
+
+function toggleKnobClass(on: boolean): string {
+  return `inline-block h-3.5 w-3.5 transform rounded-full shadow transition ${
+    on ? 'translate-x-4 bg-[#fff]' : 'translate-x-0.5 bg-pg-subtle'
+  }`;
+}
 
 const VALID_TABS: readonly AlertsTab[] = [
   'incidents',
@@ -105,6 +128,7 @@ export const AlertsPage: React.FC = () => {
   const [incServiceFilter, setIncServiceFilter] = useState<string>('all');
   const [incSearch, setIncSearch] = useState<string>('');
   const [showRcaPanel, setShowRcaPanel] = useState<boolean>(false);
+  const [dismissedRcaKey, setDismissedRcaKey] = useState<string | null>(null);
 
   // Rule filters
   const [ruleSearch, setRuleSearch] = useState<string>('');
@@ -168,7 +192,7 @@ export const AlertsPage: React.FC = () => {
         api.getNotificationChannelTypes(),
         api.getNotificationPolicies(),
         api.getSilences(),
-        api.getNotificationDeliveries({ limit: 150 }),
+        api.getNotificationDeliveries({ limit: DELIVERY_FETCH_LIMIT }),
       ]);
 
       if (alertsRes.status === 'fulfilled') {
@@ -466,69 +490,95 @@ export const AlertsPage: React.FC = () => {
     return m;
   }, [channels]);
 
+  const failedLast24h = useMemo(() => {
+    const cutoff = Date.now() - 24 * 60 * 60 * 1000;
+    let count = 0;
+    let oldestTs = Number.POSITIVE_INFINITY;
+    for (const d of deliveries) {
+      const ts = new Date(d.sentAt || d.timestamp || d.createdAt || 0).getTime();
+      if (Number.isFinite(ts)) oldestTs = Math.min(oldestTs, ts);
+      if (d.status === 'failed' && Number.isFinite(ts) && ts >= cutoff) count += 1;
+    }
+    // The delivery log is fetched with a cap; if the cap is hit and the oldest
+    // entry is still inside the 24h window, the true count may be higher.
+    const truncated = deliveries.length >= DELIVERY_FETCH_LIMIT && oldestTs >= cutoff;
+    return { count, truncated };
+  }, [deliveries]);
+
+  const rcaKey = activeRca ? `${activeRca.rootCauseService}|${activeRca.rootCauseTitle}` : null;
+  const showRcaNote =
+    activeRca?.status === 'incident_detected' && rcaKey !== null && rcaKey !== dismissedRcaKey;
+
+  const openFailedDeliveries = () => {
+    setDelStatusFilter('failed');
+    setTab('deliveries');
+  };
+
+  const tabs: ReadonlyArray<{ id: AlertsTab; label: string; count: number }> = [
+    { id: 'incidents', label: 'Incidents', count: incidents.length },
+    { id: 'rules', label: 'Rules', count: rules.length },
+    { id: 'channels', label: 'Channels', count: channels.length },
+    { id: 'routing', label: 'Routing', count: policies.length },
+    { id: 'silences', label: 'Silences', count: silences.length },
+    { id: 'deliveries', label: 'Delivery log', count: deliveries.length },
+  ];
+
+  const silencedTotal = Math.max(silencedCount, counts.activeSilences);
+
   return (
     <div className="space-y-5">
-      {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="flex items-center gap-2 text-xl font-bold tracking-tight text-pg-text">
-            <AlertTriangle className="h-5 w-5 text-amber-400" />
-            <span>Alerting, Hysteresis &amp; Multi-Channel Notifications</span>
-          </h1>
-          <p className="mt-1 text-xs text-pg-muted">
-            Incident lifecycle (Pending → Firing → Acknowledged → Resolved), custom metric/log
-            rules, 9 notification providers, routing policies &amp; maintenance silences
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setRuleModal({ mode: 'create', rule: null })}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-emerald-400 cursor-pointer"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            <span>New Alert Rule</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setChannelModal({ channel: null })}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/40 bg-cyan-500/10 px-3 py-1.5 text-xs font-medium text-cyan-300 hover:bg-cyan-500/20 cursor-pointer"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            <span>Add Channel</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setSilenceModal({ silence: null })}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-violet-500/40 bg-violet-500/10 px-3 py-1.5 text-xs font-medium text-violet-300 hover:bg-violet-500/20 cursor-pointer"
-          >
-            <BellOff className="h-3.5 w-3.5" />
-            <span>Create Silence</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={loadAll}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-pg-border-strong bg-pg-surface px-3 py-1.5 text-xs font-medium text-pg-text hover:bg-pg-hover cursor-pointer"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
-            <span>Refresh</span>
-          </button>
-        </div>
-      </div>
+      <PageHeader
+        title="Alerts"
+        description="See what's firing, acknowledge incidents, and choose where notifications go."
+        actions={
+          <>
+            <button
+              type="button"
+              onClick={loadAll}
+              aria-label="Refresh alerts"
+              title="Refresh"
+              className={`${pageButtonSecondary} px-2`}
+            >
+              <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
+            </button>
+            <button
+              type="button"
+              onClick={() => setSilenceModal({ silence: null })}
+              className={pageButtonSecondary}
+            >
+              <BellOff className="h-4 w-4" />
+              <span>Silence</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setChannelModal({ channel: null })}
+              className={pageButtonSecondary}
+            >
+              <Bell className="h-4 w-4" />
+              <span>Add channel</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setRuleModal({ mode: 'create', rule: null })}
+              className={primaryButton}
+            >
+              <Plus className="h-4 w-4" />
+              <span>New alert rule</span>
+            </button>
+          </>
+        }
+      />
 
       {/* Banners */}
       {error && (
-        <div className="rounded-xl border border-rose-500/35 bg-rose-500/10 px-4 py-2.5 text-xs text-rose-300">
+        <div className="rounded-lg border border-rose-500/35 bg-rose-500/10 px-4 py-2.5 text-sm text-rose-300">
           {error}
         </div>
       )}
       {toast && (
         <div
-          className={`rounded-xl border px-4 py-2.5 text-xs ${
+          role="status"
+          className={`rounded-lg border px-4 py-2.5 text-sm ${
             toast.ok
               ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300'
               : 'border-rose-500/35 bg-rose-500/10 text-rose-300'
@@ -538,98 +588,86 @@ export const AlertsPage: React.FC = () => {
         </div>
       )}
 
-      {/* KPI Strip */}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 xl:grid-cols-7">
-        <div className="rounded-xl border border-pg-border bg-pg-surface p-3.5">
-          <div className="font-mono text-[10px] uppercase tracking-wider text-pg-subtle">
-            Active Firing
-          </div>
-          <div className="mt-1 text-2xl font-bold text-rose-400 tabular-nums">
+      {/* KPI strip — 4 tiles */}
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <div className="rounded-xl border border-pg-border bg-pg-surface px-4 py-3.5">
+          <div className="text-xs font-medium text-pg-muted">Firing</div>
+          <div
+            className={`mt-1.5 font-mono text-2xl font-semibold tracking-tight tabular-nums ${
+              counts.firing > 0 ? 'text-rose-400' : 'text-pg-text'
+            }`}
+          >
             {counts.firing}
           </div>
-        </div>
-        <div className="rounded-xl border border-pg-border bg-pg-surface p-3.5">
-          <div className="font-mono text-[10px] uppercase tracking-wider text-pg-subtle">
-            Pending (Wait)
-          </div>
-          <div className="mt-1 text-2xl font-bold text-amber-400 tabular-nums">
-            {counts.pending}
+          <div className="mt-1 text-[11px] text-pg-subtle tabular-nums">
+            {counts.pending} pending · {silencedTotal} silenced
           </div>
         </div>
-        <div className="rounded-xl border border-pg-border bg-pg-surface p-3.5">
-          <div className="font-mono text-[10px] uppercase tracking-wider text-pg-subtle">
-            Acknowledged
-          </div>
-          <div className="mt-1 text-2xl font-bold text-cyan-400 tabular-nums">
+        <div className="rounded-xl border border-pg-border bg-pg-surface px-4 py-3.5">
+          <div className="text-xs font-medium text-pg-muted">Acknowledged</div>
+          <div className="mt-1.5 font-mono text-2xl font-semibold tracking-tight text-pg-text tabular-nums">
             {counts.acknowledged}
           </div>
-        </div>
-        <div className="rounded-xl border border-pg-border bg-pg-surface p-3.5">
-          <div className="font-mono text-[10px] uppercase tracking-wider text-pg-subtle">
-            Silenced
-          </div>
-          <div className="mt-1 text-2xl font-bold text-violet-400 tabular-nums">
-            {Math.max(silencedCount, counts.activeSilences)}
+          <div className="mt-1 text-[11px] text-pg-subtle tabular-nums">
+            Avg. time to ack {formatDurationSec(alertStats?.mttaSec)}
           </div>
         </div>
-        <div className="rounded-xl border border-pg-border bg-pg-surface p-3.5">
-          <div className="font-mono text-[10px] uppercase tracking-wider text-pg-subtle">
-            MTTA (24h)
-          </div>
-          <div className="mt-1 text-2xl font-bold text-pg-text tabular-nums">
-            {formatDurationSec(alertStats?.mttaSec)}
-          </div>
-        </div>
-        <div className="rounded-xl border border-pg-border bg-pg-surface p-3.5">
-          <div className="font-mono text-[10px] uppercase tracking-wider text-pg-subtle">
-            MTTR (24h)
-          </div>
-          <div className="mt-1 text-2xl font-bold text-pg-text tabular-nums">
+        <div className="rounded-xl border border-pg-border bg-pg-surface px-4 py-3.5">
+          <div className="text-xs font-medium text-pg-muted">MTTR (24h)</div>
+          <div className="mt-1.5 font-mono text-2xl font-semibold tracking-tight text-pg-text tabular-nums">
             {formatDurationSec(alertStats?.mttrSec)}
           </div>
+          <div className="mt-1 text-[11px] text-pg-subtle tabular-nums">
+            {counts.resolved} resolved
+          </div>
         </div>
-        <div className="rounded-xl border border-pg-border bg-pg-surface p-3.5">
-          <div className="font-mono text-[10px] uppercase tracking-wider text-pg-subtle">
-            Sent / Failed
+        <div className="rounded-xl border border-pg-border bg-pg-surface px-4 py-3.5">
+          <div className="text-xs font-medium text-pg-muted">Notifications failed (24h)</div>
+          <div
+            className={`mt-1.5 font-mono text-2xl font-semibold tracking-tight tabular-nums ${
+              failedLast24h.count > 0 ? 'text-rose-400' : 'text-pg-text'
+            }`}
+          >
+            {failedLast24h.count}
+            {failedLast24h.truncated ? '+' : ''}
           </div>
-          <div className="mt-1 flex items-baseline gap-1.5 text-xl font-bold tabular-nums">
-            <span className="text-emerald-400">{notifStats?.sent ?? 0}</span>
-            <span className="text-pg-subtle text-sm">/</span>
-            <span className={(notifStats?.failed ?? 0) > 0 ? 'text-rose-400' : 'text-pg-muted'}>
-              {notifStats?.failed ?? 0}
-            </span>
-          </div>
+          <button
+            type="button"
+            onClick={openFailedDeliveries}
+            className="mt-1 text-[11px] font-medium text-pg-muted underline-offset-2 hover:text-pg-text hover:underline cursor-pointer"
+          >
+            View delivery log
+          </button>
         </div>
       </div>
 
-      {/* Navigation Tabs */}
-      <div className="flex flex-wrap items-center gap-1.5 border-b border-pg-border pb-2.5">
-        {(
-          [
-            { id: 'incidents', label: 'Incidents', count: incidents.length, icon: AlertTriangle },
-            { id: 'rules', label: 'Alert Rules', count: rules.length, icon: ShieldAlert },
-            { id: 'channels', label: 'Notification Channels', count: channels.length, icon: Bell },
-            { id: 'routing', label: 'Routing Policies', count: policies.length, icon: GitMerge },
-            { id: 'silences', label: 'Silences', count: silences.length, icon: BellOff },
-            { id: 'deliveries', label: 'Delivery Log', count: deliveries.length, icon: History },
-          ] as const
-        ).map((tab) => {
-          const Icon = tab.icon;
+      {/* Tabs */}
+      <div
+        role="tablist"
+        aria-label="Alert sections"
+        className="flex items-center gap-1 overflow-x-auto border-b border-pg-border"
+      >
+        {tabs.map((tab) => {
           const active = activeTab === tab.id;
           return (
             <button
               key={tab.id}
               type="button"
+              role="tab"
+              aria-selected={active}
               onClick={() => setTab(tab.id)}
-              className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition cursor-pointer ${
+              className={`-mb-px inline-flex shrink-0 items-center gap-1.5 border-b-2 px-3 py-2 text-sm font-medium transition-colors cursor-pointer ${
                 active
-                  ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
-                  : 'border-pg-border bg-pg-surface text-pg-muted hover:text-pg-text'
+                  ? 'border-pg-accent text-pg-text'
+                  : 'border-transparent text-pg-muted hover:text-pg-text'
               }`}
             >
-              <Icon className="h-3.5 w-3.5" />
               <span>{tab.label}</span>
-              <span className="rounded-full bg-pg-bg px-1.5 py-0.5 font-mono text-[10px] text-pg-subtle">
+              <span
+                className={`rounded-full px-1.5 py-0.5 font-mono text-[10px] tabular-nums ${
+                  active ? 'bg-pg-accent/10 text-pg-text' : 'bg-pg-elevated text-pg-subtle'
+                }`}
+              >
                 {tab.count}
               </span>
             </button>
@@ -639,162 +677,155 @@ export const AlertsPage: React.FC = () => {
 
       {/* TAB 1: INCIDENTS */}
       {activeTab === 'incidents' && (
-        <div className="space-y-4">
-          {/* Causal RCA Compact Banner / Expandable Panel */}
-          <div className="rounded-xl border border-emerald-500/25 bg-pg-surface">
-            <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
-              <div className="flex items-center gap-2.5">
-                <div className="flex h-7 w-7 items-center justify-center rounded-lg border border-emerald-500/30 bg-emerald-500/10 text-emerald-400">
-                  <Sparkles className="h-3.5 w-3.5" />
-                </div>
-                <div>
-                  <div className="flex flex-wrap items-center gap-2 text-xs font-bold text-pg-text">
-                    <span>Causal Root Cause Analysis</span>
-                    {activeRca && (
-                      <>
-                        <Badge
-                          status={activeRca.status === 'incident_detected' ? 'critical' : 'healthy'}
-                          label={
-                            activeRca.status === 'incident_detected'
-                              ? 'INCIDENT DETECTED'
-                              : 'HEALTHY'
-                          }
-                        />
-                        <span className="font-mono text-[11px] text-emerald-300">
-                          {fmt(activeRca.confidencePercent, 0)}% Confidence
-                        </span>
-                      </>
+        <div className="space-y-3">
+          {/* Root-cause suggestion — compact, dismissible */}
+          {showRcaNote && activeRca && (
+            <div className="rounded-lg border border-pg-border bg-pg-surface">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3.5 py-2.5 text-sm">
+                <Sparkles className="h-4 w-4 shrink-0 text-pg-accent" />
+                <p className="min-w-0 flex-1 text-pg-muted">
+                  <span className="font-medium text-pg-text">Likely cause:</span>{' '}
+                  {activeRca.rootCauseTitle}
+                  {activeRca.rootCauseService ? (
+                    <>
+                      {' '}
+                      in <span className="font-mono text-pg-text">{activeRca.rootCauseService}</span>
+                    </>
+                  ) : null}
+                  <span className="text-pg-subtle">
+                    {' '}
+                    ({fmt(activeRca.confidencePercent, 0)}% confidence)
+                  </span>
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setShowRcaPanel((v) => !v)}
+                  aria-expanded={showRcaPanel}
+                  className="text-sm font-medium text-pg-accent hover:text-pg-accent-hover cursor-pointer"
+                >
+                  {showRcaPanel ? 'Hide details' : 'View details'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDismissedRcaKey(rcaKey);
+                    setShowRcaPanel(false);
+                  }}
+                  aria-label="Dismiss suggestion"
+                  className="rounded p-1 text-pg-subtle hover:bg-pg-hover hover:text-pg-text cursor-pointer"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+
+              {showRcaPanel && (
+                <div className="grid grid-cols-1 gap-4 border-t border-pg-border p-4 lg:grid-cols-12">
+                  <div className="space-y-3 lg:col-span-7">
+                    {activeRca.summary && (
+                      <p className="text-sm leading-relaxed text-pg-muted">{activeRca.summary}</p>
+                    )}
+                    {activeRca.causalChain && activeRca.causalChain.length > 0 && (
+                      <ol className="space-y-2">
+                        {activeRca.causalChain.map((step) => (
+                          <li
+                            key={step.step}
+                            className="flex items-start gap-2.5 rounded-lg border border-pg-border bg-pg-bg px-3 py-2 text-xs"
+                          >
+                            <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-pg-elevated font-mono text-[10px] font-semibold text-pg-muted">
+                              {step.step}
+                            </span>
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="font-mono font-medium text-pg-text">
+                                  {step.component}
+                                </span>
+                                <span className="text-[11px] capitalize text-pg-subtle">
+                                  {step.signal}
+                                </span>
+                              </div>
+                              <p className="mt-0.5 text-pg-muted">{step.detail}</p>
+                            </div>
+                          </li>
+                        ))}
+                      </ol>
+                    )}
+                    {activeRca.evidenceTraceIds && activeRca.evidenceTraceIds.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-2 text-xs">
+                        <span className="text-pg-subtle">Example traces:</span>
+                        {activeRca.evidenceTraceIds.map((traceId) => (
+                          <Link
+                            key={traceId}
+                            to={`/console/traces?traceId=${encodeURIComponent(traceId)}`}
+                            className="rounded border border-pg-border bg-pg-elevated px-2 py-0.5 font-mono text-[11px] text-pg-text hover:border-pg-accent/40"
+                          >
+                            {traceId.slice(0, 14)}
+                          </Link>
+                        ))}
+                      </div>
                     )}
                   </div>
-                  <div className="text-[11px] text-pg-muted">
-                    {activeRca?.rootCauseTitle ||
-                      'Correlates topology anomalies, error bursts, and resource saturation'}
+
+                  <div className="space-y-2 lg:col-span-5">
+                    <div className="text-xs font-medium text-pg-text">Suggested fix</div>
+                    <CodeBlock title="Remediation commands" language="bash" code={remediationCode} />
                   </div>
                 </div>
-              </div>
+              )}
+            </div>
+          )}
 
-              <button
-                type="button"
-                onClick={() => setShowRcaPanel((v) => !v)}
-                className="rounded-lg border border-pg-border-strong bg-pg-bg px-3 py-1.5 text-xs font-medium text-pg-text hover:bg-pg-hover cursor-pointer"
+          {/* Incidents table with inline filters */}
+          <div className="overflow-hidden rounded-xl border border-pg-border bg-pg-surface">
+            <div className="flex flex-wrap items-center gap-2 border-b border-pg-border p-3">
+              <div className="relative min-w-[200px] flex-1">
+                <Search className="pointer-events-none absolute left-2.5 top-2 h-4 w-4 text-pg-subtle" />
+                <input
+                  type="text"
+                  value={incSearch}
+                  onChange={(e) => setIncSearch(e.target.value)}
+                  placeholder="Search incidents, services, assignees…"
+                  aria-label="Search incidents"
+                  className={`${inputClass} w-full pl-8`}
+                />
+              </div>
+              <select
+                value={incStatusFilter}
+                onChange={(e) => setIncStatusFilter(e.target.value)}
+                aria-label="Filter incident status"
+                className={inputClass}
               >
-                {showRcaPanel ? 'Hide RCA Details' : 'Inspect Causal Chain & Playbook'}
-              </button>
+                <option value="all">All statuses</option>
+                <option value="active">Open (not resolved)</option>
+                <option value="firing">Firing</option>
+                <option value="pending">Pending</option>
+                <option value="acknowledged">Acknowledged</option>
+                <option value="resolved">Resolved</option>
+              </select>
+              <select
+                value={incSeverityFilter}
+                onChange={(e) => setIncSeverityFilter(e.target.value)}
+                aria-label="Filter incident severity"
+                className={inputClass}
+              >
+                <option value="all">All severities</option>
+                <option value="critical">Critical</option>
+                <option value="warning">Warning</option>
+                <option value="info">Info</option>
+              </select>
+              <select
+                value={incServiceFilter}
+                onChange={(e) => setIncServiceFilter(e.target.value)}
+                aria-label="Filter incident service"
+                className={inputClass}
+              >
+                <option value="all">All services</option>
+                {knownServices.map((svc) => (
+                  <option key={svc} value={svc}>
+                    {svc}
+                  </option>
+                ))}
+              </select>
             </div>
-
-            {showRcaPanel && activeRca && (
-              <div className="grid grid-cols-1 gap-4 border-t border-pg-border p-4 lg:grid-cols-12">
-                <div className="space-y-3 lg:col-span-7">
-                  {activeRca.summary && (
-                    <p className="text-xs leading-relaxed text-pg-muted">{activeRca.summary}</p>
-                  )}
-                  {activeRca.causalChain && activeRca.causalChain.length > 0 && (
-                    <div className="space-y-2">
-                      {activeRca.causalChain.map((step) => (
-                        <div
-                          key={step.step}
-                          className="flex items-start gap-2.5 rounded-lg border border-pg-border bg-pg-bg px-3 py-2 text-xs"
-                        >
-                          <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-cyan-500/35 bg-cyan-500/10 font-mono text-[10px] font-bold text-cyan-300">
-                            {step.step}
-                          </span>
-                          <div className="min-w-0 flex-1">
-                            <div className="flex flex-wrap items-center gap-2 font-mono text-[11px]">
-                              <span className="font-semibold text-pg-text">{step.component}</span>
-                              <Badge status="info" label={step.signal} />
-                            </div>
-                            <p className="mt-1 text-pg-muted">{step.detail}</p>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                  {activeRca.evidenceTraceIds && activeRca.evidenceTraceIds.length > 0 && (
-                    <div className="flex flex-wrap gap-2">
-                      {activeRca.evidenceTraceIds.map((traceId) => (
-                        <Link
-                          key={traceId}
-                          to={`/console/traces?traceId=${encodeURIComponent(traceId)}`}
-                          className="rounded border border-cyan-500/30 bg-cyan-500/10 px-2.5 py-1 font-mono text-[11px] text-cyan-300 hover:bg-cyan-500/20"
-                        >
-                          trace:{traceId.slice(0, 14)}
-                        </Link>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                <div className="lg:col-span-5 space-y-2">
-                  <div className="flex items-center gap-1.5 text-xs font-semibold text-pg-text">
-                    <Terminal className="h-3.5 w-3.5 text-emerald-400" />
-                    <span>Recommended Remediation Playbook</span>
-                  </div>
-                  <CodeBlock
-                    title="SRE Remediation Commands"
-                    language="bash"
-                    code={remediationCode}
-                  />
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* Filter Bar */}
-          <div className="grid grid-cols-1 gap-2.5 rounded-xl border border-pg-border bg-pg-surface p-3 sm:grid-cols-2 lg:grid-cols-4">
-            <div className="relative">
-              <Search className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-pg-subtle" />
-              <input
-                type="text"
-                value={incSearch}
-                onChange={(e) => setIncSearch(e.target.value)}
-                placeholder="Search incidents, service, assignee..."
-                className="w-full rounded-lg border border-pg-border-strong bg-pg-bg py-1.5 pl-8 pr-3 text-xs text-pg-text placeholder-pg-subtle outline-none focus:border-emerald-500/50"
-              />
-            </div>
-
-            <select
-              value={incStatusFilter}
-              onChange={(e) => setIncStatusFilter(e.target.value)}
-              aria-label="Filter incident status"
-              className="rounded-lg border border-pg-border-strong bg-pg-bg px-2.5 py-1.5 font-mono text-xs text-pg-text outline-none"
-            >
-              <option value="all">All Statuses</option>
-              <option value="active">Active (Pending + Firing + Acked)</option>
-              <option value="firing">firing</option>
-              <option value="pending">pending</option>
-              <option value="acknowledged">acknowledged</option>
-              <option value="resolved">resolved</option>
-            </select>
-
-            <select
-              value={incSeverityFilter}
-              onChange={(e) => setIncSeverityFilter(e.target.value)}
-              aria-label="Filter incident severity"
-              className="rounded-lg border border-pg-border-strong bg-pg-bg px-2.5 py-1.5 font-mono text-xs text-pg-text outline-none"
-            >
-              <option value="all">All Severities</option>
-              <option value="critical">critical</option>
-              <option value="warning">warning</option>
-              <option value="info">info</option>
-            </select>
-
-            <select
-              value={incServiceFilter}
-              onChange={(e) => setIncServiceFilter(e.target.value)}
-              aria-label="Filter incident service"
-              className="rounded-lg border border-pg-border-strong bg-pg-bg px-2.5 py-1.5 font-mono text-xs text-pg-text outline-none"
-            >
-              <option value="all">All Services</option>
-              {knownServices.map((svc) => (
-                <option key={svc} value={svc}>
-                  {svc}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {/* Incidents Table */}
-          <div className="rounded-xl border border-pg-border bg-pg-surface overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full min-w-[860px] text-left text-xs">
                 <thead>
@@ -818,7 +849,9 @@ export const AlertsPage: React.FC = () => {
                   ) : filteredIncidents.length === 0 ? (
                     <tr>
                       <td colSpan={7} className="px-4 py-10 text-center text-pg-subtle">
-                        No incidents match the current filters.
+                        {incidents.length === 0
+                          ? 'No incidents — everything is quiet.'
+                          : 'No incidents match these filters.'}
                       </td>
                     </tr>
                   ) : (
@@ -842,7 +875,7 @@ export const AlertsPage: React.FC = () => {
                             <span className="font-semibold text-pg-text">{al.name}</span>
                             {al.assignedTo && (
                               <span className="inline-flex items-center gap-1 rounded border border-pg-border-strong bg-pg-bg px-1.5 py-0.5 font-mono text-[10px] text-pg-text">
-                                <UserCheck className="h-2.5 w-2.5 text-emerald-400" />
+                                <UserCheck className="h-2.5 w-2.5 text-pg-subtle" />
                                 {al.assignedTo}
                               </span>
                             )}
@@ -851,7 +884,7 @@ export const AlertsPage: React.FC = () => {
                             {al.message}
                           </div>
                         </td>
-                        <td className="px-4 py-3 font-mono text-cyan-300">{al.service}</td>
+                        <td className="px-4 py-3 font-mono text-pg-text">{al.service}</td>
                         <td className="px-4 py-3 font-mono text-pg-text tabular-nums">
                           {fmt(al.value, 2)} / {fmt(al.threshold, 2)}
                         </td>
@@ -870,7 +903,7 @@ export const AlertsPage: React.FC = () => {
                                 type="button"
                                 disabled={busyId === al.id}
                                 onClick={(e) => handleAck(al.id, e)}
-                                className="inline-flex items-center gap-1 rounded border border-amber-500/35 bg-amber-500/10 px-2 py-1 font-mono text-[11px] text-amber-300 hover:bg-amber-500/20 cursor-pointer"
+                                className={rowButton}
                               >
                                 <Check className="h-3 w-3" />
                                 <span>Ack</span>
@@ -881,7 +914,7 @@ export const AlertsPage: React.FC = () => {
                                 type="button"
                                 disabled={busyId === al.id}
                                 onClick={(e) => handleResolve(al.id, e)}
-                                className="inline-flex items-center gap-1 rounded border border-emerald-500/35 bg-emerald-500/10 px-2 py-1 font-mono text-[11px] text-emerald-300 hover:bg-emerald-500/20 cursor-pointer"
+                                className={rowButton}
                               >
                                 <CheckCircle2 className="h-3 w-3" />
                                 <span>Resolve</span>
@@ -892,7 +925,7 @@ export const AlertsPage: React.FC = () => {
                               disabled={busyId === al.id}
                               onClick={(e) => handleQuickSilence(al, 60, e)}
                               title="Silence for 1h"
-                              className="inline-flex items-center gap-1 rounded border border-violet-500/35 bg-violet-500/10 px-2 py-1 font-mono text-[11px] text-violet-300 hover:bg-violet-500/20 cursor-pointer"
+                              className={rowButton}
                             >
                               <BellOff className="h-3 w-3" />
                               <span>1h</span>
@@ -902,7 +935,7 @@ export const AlertsPage: React.FC = () => {
                               disabled={busyId === al.id}
                               onClick={(e) => handleQuickSilence(al, 240, e)}
                               title="Silence for 4h"
-                              className="inline-flex items-center gap-1 rounded border border-violet-500/35 bg-violet-500/10 px-2 py-1 font-mono text-[11px] text-violet-300 hover:bg-violet-500/20 cursor-pointer"
+                              className={rowButton}
                             >
                               <span>4h</span>
                             </button>
@@ -923,23 +956,23 @@ export const AlertsPage: React.FC = () => {
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-pg-border bg-pg-surface p-3">
             <div className="relative flex-1 min-w-[220px] max-w-md">
-              <Search className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-pg-subtle" />
+              <Search className="pointer-events-none absolute left-2.5 top-2 h-4 w-4 text-pg-subtle" />
               <input
                 type="text"
                 value={ruleSearch}
                 onChange={(e) => setRuleSearch(e.target.value)}
                 placeholder="Search rules by name, service, metric, pattern..."
-                className="w-full rounded-lg border border-pg-border-strong bg-pg-bg py-1.5 pl-8 pr-3 text-xs text-pg-text placeholder-pg-subtle outline-none focus:border-emerald-500/50"
+                className={`${inputClass} w-full pl-8`}
               />
             </div>
 
             <button
               type="button"
               onClick={() => setRuleModal({ mode: 'create', rule: null })}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-emerald-400 cursor-pointer"
+              className={pageButtonSecondary}
             >
               <Plus className="h-3.5 w-3.5" />
-              <span>Create Rule</span>
+              <span>New rule</span>
             </button>
           </div>
 
@@ -950,7 +983,7 @@ export const AlertsPage: React.FC = () => {
                   <tr className="border-b border-pg-border bg-pg-bg text-pg-muted">
                     <th className="px-4 py-2.5 font-semibold">Rule</th>
                     <th className="px-4 py-2.5 font-semibold">Service</th>
-                    <th className="px-4 py-2.5 font-semibold">Condition &amp; Hysteresis</th>
+                    <th className="px-4 py-2.5 font-semibold">Condition</th>
                     <th className="px-4 py-2.5 font-semibold">Severity</th>
                     <th className="px-4 py-2.5 font-semibold">Enabled</th>
                     <th className="px-4 py-2.5 font-semibold text-right">Actions</th>
@@ -975,10 +1008,10 @@ export const AlertsPage: React.FC = () => {
                                 className={`rounded border px-1.5 py-0.5 font-mono text-[10px] ${
                                   rule.isBuiltin
                                     ? 'border-pg-border-strong bg-pg-bg text-pg-subtle'
-                                    : 'border-cyan-500/35 bg-cyan-500/10 text-cyan-300'
+                                    : 'border-pg-accent/30 bg-pg-accent/10 text-pg-text'
                                 }`}
                               >
-                                {rule.isBuiltin ? 'BUILT-IN' : 'CUSTOM'}
+                                {rule.isBuiltin ? 'Built-in' : 'Custom'}
                               </span>
                             </div>
                             {rule.description && (
@@ -992,7 +1025,7 @@ export const AlertsPage: React.FC = () => {
                               </div>
                             )}
                           </td>
-                          <td className="px-4 py-3 font-mono text-cyan-300">{rule.service}</td>
+                          <td className="px-4 py-3 font-mono text-pg-text">{rule.service}</td>
                           <td className="px-4 py-3 font-mono text-[11px] text-pg-text">
                             <div>
                               {rule.metric} {rule.condition} {rule.threshold}
@@ -1012,18 +1045,10 @@ export const AlertsPage: React.FC = () => {
                               disabled={busyId === rule.id}
                               onClick={() => handleToggleRule(rule)}
                               aria-label={`Toggle rule ${rule.name}`}
-                              className={`relative inline-flex h-5 w-9 cursor-pointer items-center rounded-full border transition ${
-                                rule.enabled
-                                  ? 'border-emerald-400/50 bg-emerald-500/30'
-                                  : 'border-pg-border-strong bg-pg-elevated'
-                              }`}
+                              className={toggleTrackClass(rule.enabled)}
                             >
                               <span
-                                className={`inline-block h-3.5 w-3.5 transform rounded-full transition ${
-                                  rule.enabled
-                                    ? 'translate-x-4 bg-emerald-400'
-                                    : 'translate-x-0.5 bg-pg-subtle'
-                                }`}
+                                className={toggleKnobClass(rule.enabled)}
                               />
                             </button>
                           </td>
@@ -1033,7 +1058,7 @@ export const AlertsPage: React.FC = () => {
                                 type="button"
                                 onClick={() => setRuleModal({ mode: 'edit', rule })}
                                 title="Edit rule"
-                                className="inline-flex items-center gap-1 rounded border border-pg-border-strong bg-pg-bg px-2 py-1 text-[11px] text-pg-text hover:bg-pg-hover cursor-pointer"
+                                className={rowButton}
                               >
                                 <Edit3 className="h-3 w-3" />
                                 <span>Edit</span>
@@ -1042,7 +1067,7 @@ export const AlertsPage: React.FC = () => {
                                 type="button"
                                 onClick={() => setRuleModal({ mode: 'duplicate', rule })}
                                 title="Duplicate rule"
-                                className="inline-flex items-center gap-1 rounded border border-pg-border-strong bg-pg-bg px-2 py-1 text-[11px] text-pg-muted hover:text-pg-text cursor-pointer"
+                                className={rowButton}
                               >
                                 <Copy className="h-3 w-3" />
                                 <span>Duplicate</span>
@@ -1053,7 +1078,7 @@ export const AlertsPage: React.FC = () => {
                                   disabled={busyId === rule.id}
                                   onClick={() => handleDeleteRule(rule)}
                                   title="Delete custom rule"
-                                  className="inline-flex items-center gap-1 rounded border border-rose-500/35 bg-rose-500/10 px-2 py-1 text-[11px] text-rose-300 hover:bg-rose-500/20 cursor-pointer"
+                                  className={rowDangerButton}
                                 >
                                   <Trash2 className="h-3 w-3" />
                                 </button>
@@ -1074,25 +1099,24 @@ export const AlertsPage: React.FC = () => {
       {/* TAB 3: NOTIFICATION CHANNELS */}
       {activeTab === 'channels' && (
         <div className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-pg-border bg-pg-surface p-4">
+          <div className="flex flex-wrap items-end justify-between gap-3">
             <div>
-              <h2 className="text-sm font-bold text-pg-text">
-                Configured Notification Channels ({channels.length})
+              <h2 className="text-sm font-semibold text-pg-text">
+                Notification channels
               </h2>
               <p className="text-xs text-pg-muted">
-                Supports Slack, Microsoft Teams, Discord, Google Chat, Telegram, PagerDuty,
-                Opsgenie, Email (SMTP), and Signed Webhooks with{' '}
-                <code className="font-mono text-cyan-300">{'${env:VAR_NAME}'}</code> secret
-                substitution.
+                Slack, Teams, Discord, Google Chat, Telegram, PagerDuty, Opsgenie, email and
+                webhooks. Secrets can reference env vars with{' '}
+                <code className="font-mono text-pg-text">{'${env:VAR_NAME}'}</code>.
               </p>
             </div>
             <button
               type="button"
               onClick={() => setChannelModal({ channel: null })}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3.5 py-2 text-xs font-semibold text-zinc-950 hover:bg-emerald-400 cursor-pointer"
+              className={pageButtonSecondary}
             >
               <Plus className="h-3.5 w-3.5" />
-              <span>Add Notification Channel</span>
+              <span>Add channel</span>
             </button>
           </div>
 
@@ -1100,19 +1124,19 @@ export const AlertsPage: React.FC = () => {
             <div className="rounded-xl border border-pg-border bg-pg-surface p-10 text-center space-y-3">
               <Bell className="mx-auto h-8 w-8 text-pg-subtle" />
               <div className="text-sm font-semibold text-pg-text">
-                No notification channels configured yet
+                No notification channels yet
               </div>
               <p className="mx-auto max-w-md text-xs text-pg-muted">
-                Connect Slack, Teams, Discord, PagerDuty, Opsgenie, Email, or Signed Webhooks to
-                receive real-time alerts with hysteresis protection.
+                Add Slack, Teams, PagerDuty, email or a webhook so the right people hear about
+                incidents.
               </p>
               <button
                 type="button"
                 onClick={() => setChannelModal({ channel: null })}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-4 py-2 text-xs font-semibold text-zinc-950 hover:bg-emerald-400 cursor-pointer"
+                className={smallPrimaryButton}
               >
                 <Plus className="h-3.5 w-3.5" />
-                <span>Add Notification Channel</span>
+                <span>Add channel</span>
               </button>
             </div>
           ) : (
@@ -1137,12 +1161,12 @@ export const AlertsPage: React.FC = () => {
                               {getProviderLabel(ch.type)}
                             </span>
                             {ch.isDefault && (
-                              <span className="rounded border border-cyan-500/35 bg-cyan-500/10 px-1.5 py-0.5 font-mono text-[10px] text-cyan-300">
-                                DEFAULT
+                              <span className="rounded border border-pg-accent/30 bg-pg-accent/10 px-1.5 py-0.5 text-[10px] font-medium text-pg-text">
+                                Default
                               </span>
                             )}
                           </div>
-                          <h3 className="text-sm font-bold text-pg-text truncate">{ch.name}</h3>
+                          <h3 className="text-sm font-semibold text-pg-text truncate">{ch.name}</h3>
                         </div>
 
                         <button
@@ -1150,18 +1174,10 @@ export const AlertsPage: React.FC = () => {
                           disabled={busyId === ch.id}
                           onClick={() => handleToggleChannel(ch)}
                           aria-label={`Toggle channel ${ch.name}`}
-                          className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border transition ${
-                            ch.enabled
-                              ? 'border-emerald-400/50 bg-emerald-500/30'
-                              : 'border-pg-border-strong bg-pg-elevated'
-                          }`}
+                          className={toggleTrackClass(ch.enabled)}
                         >
                           <span
-                            className={`inline-block h-3.5 w-3.5 transform rounded-full transition ${
-                              ch.enabled
-                                ? 'translate-x-4 bg-emerald-400'
-                                : 'translate-x-0.5 bg-pg-subtle'
-                            }`}
+                            className={toggleKnobClass(ch.enabled)}
                           />
                         </button>
                       </div>
@@ -1214,21 +1230,21 @@ export const AlertsPage: React.FC = () => {
                         type="button"
                         disabled={testing}
                         onClick={() => handleTestChannel(ch)}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/40 bg-cyan-500/10 px-2.5 py-1.5 text-xs font-medium text-cyan-300 hover:bg-cyan-500/20 disabled:opacity-50 cursor-pointer"
+                        className={rowButton}
                       >
                         {testing ? (
                           <Loader2 className="h-3.5 w-3.5 animate-spin" />
                         ) : (
                           <Send className="h-3.5 w-3.5" />
                         )}
-                        <span>Send Test</span>
+                        <span>Send test</span>
                       </button>
 
                       <div className="flex items-center gap-1.5">
                         <button
                           type="button"
                           onClick={() => setChannelModal({ channel: ch })}
-                          className="inline-flex items-center gap-1 rounded-lg border border-pg-border-strong bg-pg-bg px-2.5 py-1.5 text-xs text-pg-text hover:bg-pg-hover cursor-pointer"
+                          className={rowButton}
                         >
                           <Edit3 className="h-3.5 w-3.5" />
                           <span>Edit</span>
@@ -1238,7 +1254,7 @@ export const AlertsPage: React.FC = () => {
                           disabled={busyId === ch.id}
                           onClick={() => handleDeleteChannel(ch)}
                           aria-label={`Delete channel ${ch.name}`}
-                          className="inline-flex items-center rounded-lg border border-rose-500/35 bg-rose-500/10 p-1.5 text-rose-300 hover:bg-rose-500/20 cursor-pointer"
+                          className={rowDangerButton}
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>
@@ -1255,34 +1271,41 @@ export const AlertsPage: React.FC = () => {
       {/* TAB 4: ROUTING POLICIES */}
       {activeTab === 'routing' && (
         <div className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-pg-border bg-pg-surface p-4">
+          <div className="flex flex-wrap items-end justify-between gap-3">
             <div>
-              <h2 className="text-sm font-bold text-pg-text">
-                Alert Routing Policies ({policies.length})
+              <h2 className="text-sm font-semibold text-pg-text">
+                Routing policies
               </h2>
               <p className="text-xs text-pg-muted">
-                Route incidents by severity, service, or rule to specific notification channels
-                with configurable reminder intervals.
+                Send incidents to specific channels based on severity, service or rule.
               </p>
             </div>
             <button
               type="button"
               onClick={() => setPolicyModal({ policy: null })}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3.5 py-2 text-xs font-semibold text-zinc-950 hover:bg-emerald-400 cursor-pointer"
+              className={pageButtonSecondary}
             >
               <Plus className="h-3.5 w-3.5" />
-              <span>Create Routing Policy</span>
+              <span>New policy</span>
             </button>
           </div>
 
           {policies.length === 0 ? (
             <div className="rounded-xl border border-pg-border bg-pg-surface p-10 text-center space-y-2">
               <GitMerge className="mx-auto h-8 w-8 text-pg-subtle" />
-              <div className="text-sm font-semibold text-pg-text">No routing policies defined</div>
+              <div className="text-sm font-semibold text-pg-text">No routing policies yet</div>
               <p className="text-xs text-pg-muted">
                 Unmatched alerts fall back to channels marked as Default. Add a policy to target
                 specific teams or severities.
               </p>
+              <button
+                type="button"
+                onClick={() => setPolicyModal({ policy: null })}
+                className={smallPrimaryButton}
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>Add your first policy</span>
+              </button>
             </div>
           ) : (
             <div className="space-y-3">
@@ -1293,7 +1316,7 @@ export const AlertsPage: React.FC = () => {
                 >
                   <div className="space-y-2 min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-sm font-bold text-pg-text">{pol.name}</span>
+                      <span className="text-sm font-semibold text-pg-text">{pol.name}</span>
                       <Badge
                         status={pol.enabled ? 'enabled' : 'disabled'}
                         label={pol.enabled ? 'ACTIVE' : 'PAUSED'}
@@ -1306,14 +1329,14 @@ export const AlertsPage: React.FC = () => {
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2 text-xs">
-                      <span className="font-mono text-[10px] uppercase text-pg-subtle">Match:</span>
+                      <span className="text-[11px] text-pg-subtle">Matches</span>
                       {(pol.match?.severities ?? []).map((sev) => (
                         <Badge key={sev} status={sev} />
                       ))}
                       {(pol.match?.services ?? []).map((svc) => (
                         <span
                           key={svc}
-                          className="rounded border border-cyan-500/30 bg-cyan-500/10 px-2 py-0.5 font-mono text-[10px] text-cyan-300"
+                          className="rounded border border-pg-border bg-pg-elevated px-2 py-0.5 font-mono text-[10px] text-pg-text"
                         >
                           svc:{svc}
                         </span>
@@ -1334,15 +1357,13 @@ export const AlertsPage: React.FC = () => {
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2 text-xs">
-                      <span className="font-mono text-[10px] uppercase text-pg-subtle">
-                        Deliver to:
-                      </span>
+                      <span className="text-[11px] text-pg-subtle">Sends to</span>
                       {(pol.channelIds ?? []).map((cid) => {
                         const ch = channelMap.get(cid);
                         return (
                           <span
                             key={cid}
-                            className="rounded border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 font-mono text-[11px] text-emerald-300"
+                            className="rounded border border-pg-border bg-pg-elevated px-2 py-0.5 text-[11px] text-pg-text"
                           >
                             {ch ? `${ch.name} (${ch.type})` : cid}
                           </span>
@@ -1365,24 +1386,16 @@ export const AlertsPage: React.FC = () => {
                       disabled={busyId === pol.id}
                       onClick={() => handleTogglePolicy(pol)}
                       aria-label={`Toggle policy ${pol.name}`}
-                      className={`relative inline-flex h-5 w-9 cursor-pointer items-center rounded-full border transition ${
-                        pol.enabled
-                          ? 'border-emerald-400/50 bg-emerald-500/30'
-                          : 'border-pg-border-strong bg-pg-elevated'
-                      }`}
+                      className={toggleTrackClass(pol.enabled)}
                     >
                       <span
-                        className={`inline-block h-3.5 w-3.5 transform rounded-full transition ${
-                          pol.enabled
-                            ? 'translate-x-4 bg-emerald-400'
-                            : 'translate-x-0.5 bg-pg-subtle'
-                        }`}
+                        className={toggleKnobClass(pol.enabled)}
                       />
                     </button>
                     <button
                       type="button"
                       onClick={() => setPolicyModal({ policy: pol })}
-                      className="inline-flex items-center gap-1 rounded-lg border border-pg-border-strong bg-pg-bg px-2.5 py-1.5 text-xs text-pg-text hover:bg-pg-hover cursor-pointer"
+                      className={rowButton}
                     >
                       <Edit3 className="h-3.5 w-3.5" />
                       <span>Edit</span>
@@ -1392,7 +1405,7 @@ export const AlertsPage: React.FC = () => {
                       disabled={busyId === pol.id}
                       onClick={() => handleDeletePolicy(pol)}
                       aria-label={`Delete policy ${pol.name}`}
-                      className="inline-flex items-center rounded-lg border border-rose-500/35 bg-rose-500/10 p-1.5 text-rose-300 hover:bg-rose-500/20 cursor-pointer"
+                      className={rowDangerButton}
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
@@ -1407,22 +1420,22 @@ export const AlertsPage: React.FC = () => {
       {/* TAB 5: SILENCES */}
       {activeTab === 'silences' && (
         <div className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-pg-border bg-pg-surface p-4">
+          <div className="flex flex-wrap items-end justify-between gap-3">
             <div>
-              <h2 className="text-sm font-bold text-pg-text">
-                Maintenance Windows &amp; Silences ({silences.length})
+              <h2 className="text-sm font-semibold text-pg-text">
+                Silences &amp; maintenance windows
               </h2>
               <p className="text-xs text-pg-muted">
-                Suppress outbound notifications during planned deployments, upgrades, or game days.
+                Pause notifications during planned deploys, upgrades or maintenance.
               </p>
             </div>
             <button
               type="button"
               onClick={() => setSilenceModal({ silence: null })}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3.5 py-2 text-xs font-semibold text-zinc-950 hover:bg-emerald-400 cursor-pointer"
+              className={pageButtonSecondary}
             >
               <Plus className="h-3.5 w-3.5" />
-              <span>Create Silence</span>
+              <span>New silence</span>
             </button>
           </div>
 
@@ -1465,7 +1478,7 @@ export const AlertsPage: React.FC = () => {
                           </td>
                           <td className="px-4 py-3 font-mono text-[11px]">
                             <div className="flex flex-wrap gap-1.5">
-                              <span className="rounded border border-cyan-500/30 bg-cyan-500/10 px-1.5 py-0.5 text-cyan-300">
+                              <span className="rounded border border-pg-border bg-pg-elevated px-1.5 py-0.5 text-pg-text">
                                 svc:{sil.match?.service || '*'}
                               </span>
                               {sil.match?.severity && (
@@ -1482,7 +1495,7 @@ export const AlertsPage: React.FC = () => {
                             <div>{formatDateTime(sil.startsAt)}</div>
                             <div className="text-pg-subtle">→ {formatDateTime(sil.endsAt)}</div>
                           </td>
-                          <td className="px-4 py-3 font-mono text-xs font-semibold text-violet-300">
+                          <td className="px-4 py-3 font-mono text-xs font-medium text-pg-text tabular-nums">
                             {cd.label}
                           </td>
                           <td className="px-4 py-3 text-right">
@@ -1492,7 +1505,7 @@ export const AlertsPage: React.FC = () => {
                                 disabled={busyId === sil.id}
                                 onClick={() => void handleExtendSilence(sil, 60)}
                                 title="Extend silence by 1 hour"
-                                className="inline-flex items-center gap-1 rounded-lg border border-violet-500/35 bg-violet-500/10 px-2.5 py-1 text-[11px] text-violet-300 hover:bg-violet-500/20 disabled:opacity-50 cursor-pointer"
+                                className={rowButton}
                               >
                                 <Plus className="h-3 w-3" />
                                 <span>Extend +1h</span>
@@ -1502,7 +1515,7 @@ export const AlertsPage: React.FC = () => {
                                 disabled={busyId === sil.id}
                                 onClick={() => setSilenceModal({ silence: sil })}
                                 title="Edit silence"
-                                className="inline-flex items-center gap-1 rounded-lg border border-pg-border-strong bg-pg-bg px-2.5 py-1 text-[11px] text-pg-text hover:bg-pg-hover cursor-pointer"
+                                className={rowButton}
                               >
                                 <Edit3 className="h-3 w-3" />
                                 <span>Edit</span>
@@ -1511,7 +1524,7 @@ export const AlertsPage: React.FC = () => {
                                 type="button"
                                 disabled={busyId === sil.id}
                                 onClick={() => handleDeleteSilence(sil)}
-                                className="inline-flex items-center gap-1 rounded-lg border border-rose-500/35 bg-rose-500/10 px-2.5 py-1 text-[11px] text-rose-300 hover:bg-rose-500/20 cursor-pointer"
+                                className={rowDangerButton}
                               >
                                 <Trash2 className="h-3 w-3" />
                                 <span>{cd.expired ? 'Delete' : 'Expire'}</span>
@@ -1538,9 +1551,9 @@ export const AlertsPage: React.FC = () => {
                 value={delStatusFilter}
                 onChange={(e) => setDelStatusFilter(e.target.value)}
                 aria-label="Filter delivery status"
-                className="rounded-lg border border-pg-border-strong bg-pg-bg px-2.5 py-1.5 font-mono text-xs text-pg-text outline-none"
+                className={inputClass}
               >
-                <option value="all">All Delivery Statuses</option>
+                <option value="all">All statuses</option>
                 <option value="sent">sent</option>
                 <option value="failed">failed</option>
                 <option value="rate_limited">rate_limited</option>
@@ -1551,9 +1564,9 @@ export const AlertsPage: React.FC = () => {
                 value={delChannelFilter}
                 onChange={(e) => setDelChannelFilter(e.target.value)}
                 aria-label="Filter delivery channel"
-                className="rounded-lg border border-pg-border-strong bg-pg-bg px-2.5 py-1.5 font-mono text-xs text-pg-text outline-none"
+                className={inputClass}
               >
-                <option value="all">All Channels</option>
+                <option value="all">All channels</option>
                 {channels.map((c) => (
                   <option key={c.id} value={c.id}>
                     {c.name} ({c.type})
@@ -1624,7 +1637,7 @@ export const AlertsPage: React.FC = () => {
                               <button
                                 type="button"
                                 onClick={() => openIncident(d.incidentId!)}
-                                className="font-mono text-[11px] text-cyan-300 hover:underline cursor-pointer"
+                                className="text-xs font-medium text-pg-accent hover:underline cursor-pointer"
                               >
                                 {d.incidentName || d.incidentId}
                               </button>

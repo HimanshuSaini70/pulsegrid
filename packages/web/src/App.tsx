@@ -8,7 +8,6 @@ import { LandingPage } from './pages/LandingPage';
 import { DocsPage } from './pages/DocsPage';
 import { ConsoleLayout } from './pages/ConsoleLayout';
 import { OverviewPage } from './pages/OverviewPage';
-import { ModulesPage } from './pages/ModulesPage';
 import { InfraPage } from './pages/InfraPage';
 import { TracesPage } from './pages/TracesPage';
 import { LogsPage } from './pages/LogsPage';
@@ -16,11 +15,10 @@ import { UptimePage } from './pages/UptimePage';
 import { SloPage } from './pages/SloPage';
 import { AlertsPage } from './pages/AlertsPage';
 import { IntegrationsPage } from './pages/IntegrationsPage';
-import { McpStudioPage } from './pages/McpStudioPage';
 import DashboardsPage from './pages/DashboardsPage';
 import AiCopilotPage from './pages/AiCopilotPage';
 import LoginPage from './pages/LoginPage';
-import UsersPage from './pages/UsersPage';
+import SettingsPage from './pages/SettingsPage';
 
 const RouteGuard: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const location = useLocation();
@@ -34,7 +32,7 @@ export const App: React.FC = () => {
         <AuthProvider>
           <Routes>
             <Route path="/" element={<LandingPage />} />
-            <Route path="/docs" element={<DocsPage />} />
+            <Route path="/docs/*" element={<DocsPage />} />
             <Route path="/login" element={<LoginPage />} />
             <Route
               path="/console"
@@ -83,14 +81,6 @@ export const App: React.FC = () => {
                   element={
                     <RouteGuard>
                       <AiCopilotPage />
-                    </RouteGuard>
-                  }
-                />
-                <Route
-                  path="modules"
-                  element={
-                    <RouteGuard>
-                      <ModulesPage />
                     </RouteGuard>
                   }
                 />
@@ -151,21 +141,17 @@ export const App: React.FC = () => {
                   }
                 />
                 <Route
-                  path="mcp"
+                  path="settings"
                   element={
                     <RouteGuard>
-                      <McpStudioPage />
+                      <SettingsPage />
                     </RouteGuard>
                   }
                 />
-                <Route
-                  path="users"
-                  element={
-                    <RouteGuard>
-                      <UsersPage />
-                    </RouteGuard>
-                  }
-                />
+                {/* Backward-compatible redirects: these pages now live under Settings. */}
+                <Route path="modules" element={<Navigate to="/console/settings?tab=features" replace />} />
+                <Route path="mcp" element={<Navigate to="/console/settings?tab=mcp" replace />} />
+                <Route path="users" element={<Navigate to="/console/settings?tab=access" replace />} />
               </Route>
               <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>

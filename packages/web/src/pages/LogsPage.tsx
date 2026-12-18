@@ -3,13 +3,10 @@ import { Link, useSearchParams } from 'react-router-dom';
 import {
   ChevronDown,
   ChevronRight,
-  FileText,
-  Layers,
   Pause,
   Play,
   RefreshCw,
   Search,
-  Sparkles,
 } from 'lucide-react';
 import {
   Bar,
@@ -22,6 +19,7 @@ import {
 } from 'recharts';
 import { api } from '../api/client';
 import { Badge } from '../components/Badge';
+import { PageHeader, pageButtonSecondary } from '../components/PageHeader';
 import { usePulseGrid } from '../context/PulseGridContext';
 import { useChartTheme } from '../theme/useChartTheme';
 import type { LogEntry, LogPattern } from '../types';
@@ -225,70 +223,67 @@ export const LogsPage: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="flex items-center gap-2 text-xl font-bold tracking-tight text-pg-text">
-            <FileText className="h-5 w-5 text-emerald-400" />
-            <span>Structured Logs Explorer</span>
-          </h1>
-          <p className="mt-1 text-xs text-pg-muted">
-            Live-tail correlated logs with instant <code className="text-cyan-300">traceId</code>{' '}
-            jump to distributed span waterfalls &amp; automated pattern clustering
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          {/* Mode Tabs */}
-          <div className="inline-flex rounded-lg border border-pg-border-strong bg-pg-surface p-0.5">
+      <PageHeader
+        title="Logs"
+        description="Search structured application and Kubernetes logs correlated with traces."
+        actions={
+          <>
             <button
               type="button"
-              onClick={() => setActiveTab('stream')}
-              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition cursor-pointer ${
-                activeTab === 'stream'
-                  ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
-                  : 'border border-transparent text-pg-muted hover:text-pg-text'
+              onClick={() => setPaused((p) => !p)}
+              className={`inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-sm font-medium transition-colors cursor-pointer ${
+                paused
+                  ? 'border-amber-500/35 bg-amber-500/10 text-amber-300'
+                  : 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300'
               }`}
             >
-              <FileText className="h-3.5 w-3.5" />
-              <span>Live Stream</span>
+              {paused ? <Play className="h-4 w-4" /> : <Pause className="h-4 w-4" />}
+              <span>{paused ? 'Resume live tail' : 'Live tail'}</span>
             </button>
             <button
               type="button"
-              onClick={() => setActiveTab('patterns')}
-              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition cursor-pointer ${
-                activeTab === 'patterns'
-                  ? 'bg-cyan-500/15 text-cyan-300 border border-cyan-500/30'
-                  : 'border border-transparent text-pg-muted hover:text-pg-text'
-              }`}
+              onClick={() => (activeTab === 'patterns' ? loadPatterns() : loadLogs())}
+              className={pageButtonSecondary}
             >
-              <Sparkles className="h-3.5 w-3.5" />
-              <span>Log Patterns</span>
+              <RefreshCw className={`h-4 w-4 ${loading || patternsLoading ? 'animate-spin' : ''}`} />
+              <span>Refresh</span>
             </button>
-          </div>
-
+          </>
+        }
+      >
+        <div
+          role="tablist"
+          aria-label="Log views"
+          className="flex items-center gap-1 border-b border-pg-border"
+        >
           <button
             type="button"
-            onClick={() => setPaused((p) => !p)}
-            className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition cursor-pointer ${
-              paused
-                ? 'border-amber-500/35 bg-amber-500/10 text-amber-300'
-                : 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300'
+            role="tab"
+            aria-selected={activeTab === 'stream'}
+            onClick={() => setActiveTab('stream')}
+            className={`-mb-px inline-flex items-center gap-1.5 border-b-2 px-3 py-2 text-sm font-medium transition-colors cursor-pointer ${
+              activeTab === 'stream'
+                ? 'border-pg-accent text-pg-text'
+                : 'border-transparent text-pg-muted hover:text-pg-text'
             }`}
           >
-            {paused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
-            <span>{paused ? 'Resume Live Tail' : 'Live Tail Active'}</span>
+            <span>Live stream</span>
           </button>
-
           <button
             type="button"
-            onClick={() => (activeTab === 'patterns' ? loadPatterns() : loadLogs())}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-pg-border-strong bg-pg-surface px-3 py-1.5 text-xs font-medium text-pg-text hover:border-pg-text/25 cursor-pointer"
+            role="tab"
+            aria-selected={activeTab === 'patterns'}
+            onClick={() => setActiveTab('patterns')}
+            className={`-mb-px inline-flex items-center gap-1.5 border-b-2 px-3 py-2 text-sm font-medium transition-colors cursor-pointer ${
+              activeTab === 'patterns'
+                ? 'border-pg-accent text-pg-text'
+                : 'border-transparent text-pg-muted hover:text-pg-text'
+            }`}
           >
-            <RefreshCw className="h-3.5 w-3.5" />
-            <span>Refresh</span>
+            <span>Log patterns</span>
           </button>
         </div>
-      </div>
+      </PageHeader>
 
       {/* Filters */}
       {error && (
@@ -304,14 +299,14 @@ export const LogsPage: React.FC = () => {
             value={q}
             onChange={(e) => setQ(e.target.value)}
             placeholder="Search log message..."
-            className="w-full rounded-lg border border-pg-border-strong bg-pg-bg py-1.5 pl-8 pr-3 text-xs text-pg-text placeholder-pg-subtle outline-none focus:border-emerald-500/50"
+            className="w-full rounded-lg border border-pg-border-strong bg-pg-bg py-1.5 pl-8 pr-3 text-xs text-pg-text placeholder-pg-subtle outline-none focus:border-pg-accent/60"
           />
         </div>
 
         <select
           value={severity}
           onChange={(e) => setSeverity(e.target.value)}
-          className="rounded-lg border border-pg-border-strong bg-pg-bg px-2.5 py-1.5 font-mono text-xs text-pg-text outline-none focus:border-emerald-500/50"
+          className="rounded-lg border border-pg-border-strong bg-pg-bg px-2.5 py-1.5 font-mono text-xs text-pg-text outline-none focus:border-pg-accent/60"
         >
           <option value="">All Severities</option>
           {SEVERITIES.filter(Boolean).map((s) => (
@@ -324,7 +319,7 @@ export const LogsPage: React.FC = () => {
         <select
           value={service}
           onChange={(e) => setService(e.target.value)}
-          className="rounded-lg border border-pg-border-strong bg-pg-bg px-2.5 py-1.5 font-mono text-xs text-pg-text outline-none focus:border-emerald-500/50"
+          className="rounded-lg border border-pg-border-strong bg-pg-bg px-2.5 py-1.5 font-mono text-xs text-pg-text outline-none focus:border-pg-accent/60"
         >
           <option value="">All Services</option>
           {serviceOptions.map((s) => (
@@ -344,7 +339,7 @@ export const LogsPage: React.FC = () => {
           }}
           placeholder="Filter namespace..."
           aria-label="Filter by namespace"
-          className="rounded-lg border border-pg-border-strong bg-pg-bg px-2.5 py-1.5 font-mono text-xs text-pg-text placeholder-pg-subtle outline-none focus:border-cyan-500/50"
+          className="rounded-lg border border-pg-border-strong bg-pg-bg px-2.5 py-1.5 font-mono text-xs text-pg-text placeholder-pg-subtle outline-none focus:border-pg-accent/60"
         />
 
         <input
@@ -357,7 +352,7 @@ export const LogsPage: React.FC = () => {
           }}
           placeholder="Filter pod..."
           aria-label="Filter by pod"
-          className="rounded-lg border border-pg-border-strong bg-pg-bg px-2.5 py-1.5 font-mono text-xs text-pg-text placeholder-pg-subtle outline-none focus:border-cyan-500/50"
+          className="rounded-lg border border-pg-border-strong bg-pg-bg px-2.5 py-1.5 font-mono text-xs text-pg-text placeholder-pg-subtle outline-none focus:border-pg-accent/60"
         />
 
         <div className="flex items-center gap-1.5">
@@ -370,7 +365,7 @@ export const LogsPage: React.FC = () => {
               updateQueryParam('traceId', v);
             }}
             placeholder="Filter by traceId..."
-            className="w-full rounded-lg border border-pg-border-strong bg-pg-bg px-2.5 py-1.5 font-mono text-xs text-cyan-300 placeholder-pg-subtle outline-none focus:border-cyan-500/50"
+            className="w-full rounded-lg border border-pg-border-strong bg-pg-bg px-2.5 py-1.5 font-mono text-xs text-pg-text placeholder-pg-subtle outline-none focus:border-pg-accent/60"
           />
           {(traceIdFilter || podFilter || namespaceFilter) && (
             <button
@@ -391,23 +386,23 @@ export const LogsPage: React.FC = () => {
 
       {/* Unobtrusive Ingestion Helper Strip when logs are sparse */}
       {!loading && displayedLogs.length < 5 && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-cyan-500/25 bg-cyan-500/5 px-4 py-2.5 text-xs text-pg-muted">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-pg-border bg-pg-surface px-4 py-2.5 text-xs text-pg-muted">
           <span>
             Want more live application &amp; container logs? Run{' '}
-            <code className="rounded bg-pg-bg px-1.5 py-0.5 font-mono text-[11px] text-cyan-300">
+            <code className="rounded bg-pg-bg px-1.5 py-0.5 font-mono text-[11px] text-pg-text">
               examples/shoplite/traffic.sh MODE=logs
             </code>{' '}
             or ship OTLP logs to{' '}
-            <code className="rounded bg-pg-bg px-1.5 py-0.5 font-mono text-[11px] text-emerald-300">
+            <code className="rounded bg-pg-bg px-1.5 py-0.5 font-mono text-[11px] text-pg-text">
               /v1/logs
             </code>
             .
           </span>
           <div className="flex items-center gap-3 font-mono text-[11px]">
-            <Link to="/console/infra?tab=k8s" className="text-cyan-300 hover:underline">
+            <Link to="/console/infra?tab=k8s" className="text-pg-accent hover:underline">
               K8s Pods →
             </Link>
-            <Link to="/docs#apm-sdks" className="text-emerald-300 hover:underline">
+            <Link to="/docs#apm-sdks" className="text-pg-accent hover:underline">
               OTLP Log Docs →
             </Link>
           </div>
@@ -419,9 +414,8 @@ export const LogsPage: React.FC = () => {
         <div className="rounded-xl border border-pg-border bg-pg-surface p-4 space-y-4">
           <div className="flex items-center justify-between">
             <div>
-              <h2 className="flex items-center gap-2 text-sm font-semibold text-pg-text">
-                <Layers className="h-4 w-4 text-cyan-400" />
-                <span>Clustered Log Patterns ({patterns.length})</span>
+              <h2 className="text-sm font-semibold text-pg-text">
+                Clustered Log Patterns ({patterns.length})
               </h2>
               <p className="text-[11px] text-pg-muted">
                 Click any pattern template to jump to matching logs in Live Stream
@@ -447,7 +441,7 @@ export const LogsPage: React.FC = () => {
                     key={pat.id || `${templateText}-${idx}`}
                     type="button"
                     onClick={() => handleSelectPattern(pat)}
-                    className="w-full rounded-lg border border-pg-border bg-pg-bg p-3 text-left transition hover:border-cyan-500/40 cursor-pointer space-y-2"
+                    className="w-full rounded-lg border border-pg-border bg-pg-bg p-3 text-left transition hover:border-pg-accent/40 cursor-pointer space-y-2"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-2">
@@ -455,7 +449,7 @@ export const LogsPage: React.FC = () => {
                         {(pat.services ?? []).map((svc) => (
                           <span
                             key={svc}
-                            className="rounded bg-pg-hover px-1.5 py-0.5 font-mono text-[10px] text-cyan-300"
+                            className="rounded bg-pg-hover px-1.5 py-0.5 font-mono text-[10px] text-pg-muted"
                           >
                             {svc}
                           </span>
@@ -472,7 +466,7 @@ export const LogsPage: React.FC = () => {
 
                     <div className="h-1.5 w-full overflow-hidden rounded-full bg-pg-elevated">
                       <div
-                        className="h-full rounded-full bg-cyan-400 transition-all"
+                        className="h-full rounded-full bg-pg-accent transition-all"
                         style={{ width: `${ratio}%` }}
                       />
                     </div>
@@ -574,7 +568,7 @@ export const LogsPage: React.FC = () => {
                       ? 'border-amber-500/40 bg-amber-500/15 text-amber-300'
                       : !Number.isNaN(httpStatusNum) && httpStatusNum >= 200 && httpStatusNum < 300
                         ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
-                        : 'border-cyan-500/40 bg-cyan-500/15 text-cyan-300';
+                        : 'border-pg-border bg-pg-elevated text-pg-muted';
                 const stackTrace =
                   (typeof attrs['exception.stacktrace'] === 'string' &&
                     attrs['exception.stacktrace']) ||
@@ -611,7 +605,7 @@ export const LogsPage: React.FC = () => {
                             </span>
                           )}
                           {httpPath !== undefined && (
-                            <span className="max-w-[180px] truncate text-cyan-300">
+                            <span className="max-w-[180px] truncate text-pg-muted">
                               {String(httpPath)}
                             </span>
                           )}
@@ -635,7 +629,7 @@ export const LogsPage: React.FC = () => {
                           <Link
                             to={`/console/traces?traceId=${encodeURIComponent(log.traceId)}`}
                             onClick={(e) => e.stopPropagation()}
-                            className="shrink-0 rounded border border-cyan-500/35 bg-cyan-500/10 px-2 py-0.5 font-mono text-[10px] font-medium text-cyan-300 hover:bg-cyan-500/20"
+                            className="shrink-0 rounded border border-pg-accent/35 bg-pg-accent/10 px-2 py-0.5 font-mono text-[10px] font-medium text-pg-accent hover:bg-pg-accent/20"
                           >
                             trace:{log.traceId.slice(0, 12)}
                           </Link>

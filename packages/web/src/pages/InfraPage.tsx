@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { api } from '../api/client';
 import { Badge } from '../components/Badge';
+import { PageHeader, pageButtonSecondary } from '../components/PageHeader';
 import { PodDetailPanel } from '../components/PodDetailPanel';
 import type {
   InfraResource,
@@ -68,7 +69,7 @@ function GaugeBar({ label, pct, detail }: { label: string; pct: number; detail?:
           {fmt(safe, 1)}%{detail ? ` (${detail})` : ''}
         </span>
       </div>
-      <div className="h-1.5 w-full overflow-hidden rounded-full bg-zinc-800">
+      <div className="h-1.5 w-full overflow-hidden rounded-full bg-pg-elevated">
         <div
           className={`h-full rounded-full transition-all ${color}`}
           style={{ width: `${safe}%` }}
@@ -291,27 +292,20 @@ export const InfraPage: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="flex items-center gap-2 text-xl font-bold tracking-tight text-pg-text">
-            <Server className="h-5 w-5 text-cyan-400" />
-            <span>Infrastructure, Kubernetes &amp; Data Stores</span>
-          </h1>
-          <p className="mt-1 text-xs text-pg-muted">
-            Live local host OS telemetry, Kubernetes cluster resources, Docker containers, Redis
-            caches, PostgreSQL, and Cloud fleet
-          </p>
-        </div>
-
-        <button
-          type="button"
-          onClick={() => loadInfra(filter, k8sSubtype, k8sNamespace)}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-pg-border-strong bg-pg-surface px-3 py-1.5 text-xs font-medium text-pg-text hover:border-pg-text/25 cursor-pointer"
-        >
-          <RefreshCw className="h-3.5 w-3.5" />
-          <span>Refresh</span>
-        </button>
-      </div>
+      <PageHeader
+        title="Infrastructure"
+        description="Monitor Kubernetes pods, nodes, deployments, and live container logs."
+        actions={
+          <button
+            type="button"
+            onClick={() => loadInfra(filter, k8sSubtype, k8sNamespace)}
+            className={pageButtonSecondary}
+          >
+            <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
+            <span>Refresh</span>
+          </button>
+        }
+      />
 
       {/* Filter Tabs */}
       {infraError && (
@@ -331,7 +325,7 @@ export const InfraPage: React.FC = () => {
                 onClick={() => handleTabChange(tab.id)}
                 className={`rounded-lg px-3 py-1.5 text-xs font-medium transition cursor-pointer ${
                   filter === tab.id
-                    ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                    ? 'border border-pg-accent/40 bg-pg-accent/10 text-pg-text'
                     : 'text-pg-muted hover:bg-pg-hover hover:text-pg-text border border-transparent'
                 }`}
               >
@@ -361,7 +355,7 @@ export const InfraPage: React.FC = () => {
             {k8sSummary?.connected ? (
               <div className="flex flex-wrap items-center justify-between gap-4">
                 <div className="flex items-center gap-3">
-                  <div className="flex h-10 w-10 items-center justify-center rounded-lg border border-cyan-500/30 bg-cyan-500/10 text-cyan-400">
+                  <div className="flex h-10 w-10 items-center justify-center rounded-lg border border-pg-border bg-pg-elevated text-pg-muted">
                     <Boxes className="h-5 w-5" />
                   </div>
                   <div>
@@ -400,7 +394,7 @@ export const InfraPage: React.FC = () => {
                   </div>
                   <div className="rounded-lg border border-pg-border bg-pg-bg px-3 py-2">
                     <div className="text-[10px] text-pg-subtle">Deployments</div>
-                    <div className="text-base font-bold text-cyan-300">
+                    <div className="text-base font-bold text-pg-text">
                       {k8sSummary.cluster.deploymentCount}
                     </div>
                   </div>
@@ -430,11 +424,11 @@ export const InfraPage: React.FC = () => {
                     </p>
                     <p className="mt-1.5 text-xs text-pg-muted">
                       Install the PulseGrid Helm chart in-cluster, or run{' '}
-                      <code className="rounded bg-pg-hover px-1.5 py-0.5 font-mono text-cyan-300">
+                      <code className="rounded bg-pg-hover px-1.5 py-0.5 font-mono text-pg-text">
                         kubectl proxy
                       </code>{' '}
                       and set{' '}
-                      <code className="rounded bg-pg-hover px-1.5 py-0.5 font-mono text-cyan-300">
+                      <code className="rounded bg-pg-hover px-1.5 py-0.5 font-mono text-pg-text">
                         K8S_API_URL
                       </code>
                       .
@@ -455,7 +449,7 @@ export const InfraPage: React.FC = () => {
                   onClick={() => setK8sSubtype(sub.id)}
                   className={`rounded-lg px-3 py-1.5 text-xs font-medium transition cursor-pointer ${
                     k8sSubtype === sub.id
-                      ? 'border border-cyan-500/35 bg-cyan-500/15 text-cyan-300'
+                      ? 'border border-pg-accent/40 bg-pg-accent/10 text-pg-text'
                       : 'border border-transparent text-pg-muted hover:bg-pg-hover hover:text-pg-text'
                   }`}
                 >
@@ -464,14 +458,14 @@ export const InfraPage: React.FC = () => {
               ))}
 
               {k8sSubtype === 'pod' && deploymentFilter && (
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 font-mono text-[11px] text-emerald-300">
-                  <Filter className="h-3 w-3" />
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-pg-accent/35 bg-pg-accent/10 px-2.5 py-1 font-mono text-[11px] text-pg-text">
+                  <Filter className="h-3 w-3 text-pg-accent" />
                   <span>deployment: {deploymentFilter}</span>
                   <button
                     type="button"
                     onClick={() => setDeploymentFilter('')}
                     aria-label="Clear deployment filter"
-                    className="hover:text-pg-text cursor-pointer"
+                    className="text-pg-muted hover:text-pg-text cursor-pointer"
                   >
                     <X className="h-3 w-3" />
                   </button>
@@ -479,14 +473,14 @@ export const InfraPage: React.FC = () => {
               )}
 
               {k8sSubtype === 'pod' && nodeFilter && (
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-cyan-500/30 bg-cyan-500/10 px-2.5 py-1 font-mono text-[11px] text-cyan-300">
-                  <Filter className="h-3 w-3" />
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-pg-accent/35 bg-pg-accent/10 px-2.5 py-1 font-mono text-[11px] text-pg-text">
+                  <Filter className="h-3 w-3 text-pg-accent" />
                   <span>node: {nodeFilter}</span>
                   <button
                     type="button"
                     onClick={() => setNodeFilter('')}
                     aria-label="Clear node filter"
-                    className="hover:text-pg-text cursor-pointer"
+                    className="text-pg-muted hover:text-pg-text cursor-pointer"
                   >
                     <X className="h-3 w-3" />
                   </button>
@@ -501,7 +495,7 @@ export const InfraPage: React.FC = () => {
                 value={k8sNamespace}
                 onChange={(e) => setK8sNamespace(e.target.value)}
                 aria-label="Filter by Kubernetes namespace"
-                className="rounded-lg border border-pg-border-strong bg-pg-bg px-2.5 py-1.5 font-mono text-xs text-pg-text outline-none focus:border-cyan-500/50"
+                className="rounded-lg border border-pg-border-strong bg-pg-bg px-2.5 py-1.5 font-mono text-xs text-pg-text outline-none focus:border-pg-accent/60"
               >
                 <option value="">All namespaces</option>
                 {(k8sSummary?.namespaces ?? []).map((ns) => (
@@ -580,7 +574,7 @@ export const InfraPage: React.FC = () => {
                         }
                         className={`cursor-pointer transition ${
                           isPodSelected
-                            ? 'bg-cyan-500/10 ring-1 ring-inset ring-cyan-500/40'
+                            ? 'bg-pg-accent/10 ring-1 ring-inset ring-pg-accent/40'
                             : 'hover:bg-pg-hover'
                         }`}
                       >
@@ -601,7 +595,7 @@ export const InfraPage: React.FC = () => {
                           </td>
                         )}
                         {k8sSubtype === 'pod' && (
-                          <td className="px-4 py-3 font-mono text-cyan-300">
+                          <td className="px-4 py-3 font-mono text-pg-muted">
                             {labels.node || '—'}
                           </td>
                         )}
@@ -641,15 +635,15 @@ export const InfraPage: React.FC = () => {
               <div
                 key={res.id}
                 onClick={() => setSelected(res)}
-                className={`cursor-pointer rounded-xl border p-4 transition hover:border-cyan-500/40 ${
+                className={`cursor-pointer rounded-xl border p-4 transition hover:border-pg-accent/40 ${
                   selected?.id === res.id
-                    ? 'border-cyan-500/50 bg-pg-elevated'
+                    ? 'border-pg-accent/50 bg-pg-elevated'
                     : 'border-pg-border bg-pg-surface'
                 }`}
               >
                 <div className="mb-3 flex items-start justify-between gap-2">
                   <div className="flex items-center gap-2.5">
-                    <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-pg-border-strong bg-pg-bg text-cyan-400">
+                    <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-pg-border-strong bg-pg-bg text-pg-muted">
                       <Icon className="h-4 w-4" />
                     </div>
                     <div>
@@ -728,7 +722,7 @@ export const InfraPage: React.FC = () => {
 
             <div className="space-y-3 rounded-lg border border-pg-border bg-pg-surface p-4">
               <div className="flex items-center gap-2 font-semibold text-pg-text">
-                <Cpu className="h-4 w-4 text-cyan-400" />
+                <Cpu className="h-4 w-4 text-pg-muted" />
                 <span>Compute &amp; Storage Gauges</span>
               </div>
               <GaugeBar label="CPU Utilization" pct={selected.cpuPercent} />
@@ -736,7 +730,7 @@ export const InfraPage: React.FC = () => {
               <GaugeBar label="Disk Utilization" pct={selected.diskPercent} />
               <div className="flex justify-between pt-1 font-mono text-[11px] text-pg-muted">
                 <span className="inline-flex items-center gap-1">
-                  <Network className="h-3 w-3 text-cyan-400" />
+                  <Network className="h-3 w-3 text-pg-muted" />
                   {fmt(selected.networkMbps, 1)} Mbps
                 </span>
                 <span>Uptime: {fmtUptime(selected.uptimeSec)}</span>
@@ -746,7 +740,7 @@ export const InfraPage: React.FC = () => {
             {selected.labels && Object.keys(selected.labels).length > 0 && (
               <div className="rounded-lg border border-pg-border bg-pg-surface p-4">
                 <div className="mb-2.5 flex items-center gap-2 font-semibold text-pg-text">
-                  <HardDrive className="h-4 w-4 text-emerald-400" />
+                  <HardDrive className="h-4 w-4 text-pg-muted" />
                   <span>Resource Labels</span>
                 </div>
                 <dl className="space-y-1.5 font-mono">
@@ -769,7 +763,7 @@ export const InfraPage: React.FC = () => {
                     className="flex justify-between gap-2 border-b border-pg-border pb-1.5 last:border-0"
                   >
                     <dt className="text-pg-muted">{k}</dt>
-                    <dd className="truncate text-right text-cyan-300">{String(v)}</dd>
+                    <dd className="truncate text-right text-pg-text">{String(v)}</dd>
                   </div>
                 ))}
               </dl>

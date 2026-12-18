@@ -10,7 +10,7 @@ import {
   stopK8sCollector,
 } from './collector/k8sCollector.js';
 import { fetchK8sPodLogs, K8sLogsError, streamK8sPodLogs } from './collector/k8sLogs.js';
-import { ingestOtlpLogs, ingestOtlpMetrics, ingestOtlpTraces } from './collector/otlpIngest.js';
+import { isOtlpHttpPath, registerOtlpHttpRoutes } from './collector/otlpProtobuf.js';
 import { SsrfError, validateMonitorUrl } from './collector/ssrfGuard.js';
 import { probeMonitor, startUptimeRunner, stopUptimeRunner } from './collector/uptimeRunner.js';
 import {
@@ -83,7 +83,11 @@ const corsOrigins = process.env.PULSEGRID_CORS_ORIGINS
       .filter(Boolean)
   : null;
 app.use(cors({ origin: corsOrigins && corsOrigins.length > 0 ? corsOrigins : true }));
-app.use(express.json({ limit: '10mb' }));
+const jsonBodyParser = express.json({ limit: '10mb' });
+// OTLP ingest (/v1/*) authenticates first and negotiates JSON vs protobuf bodies itself (collector/otlpProtobuf.ts).
+app.use((req: Request, res: Response, next: NextFunction) =>
+  isOtlpHttpPath(req.path) ? next() : jsonBodyParser(req, res, next)
+);
 app.use('/api', authMiddleware);
 
 function runEngines(): void {
@@ -1277,23 +1281,13 @@ app.post('/api/mcp/execute', async (req: Request, res: Response) => {
 });
 
 // ---------------------------------------------------------------------------
-// Native OTLP HTTP/JSON Ingest Endpoints
+// Native OTLP/HTTP Ingest Endpoints (application/x-protobuf + application/json, gzip/deflate/br)
 // ---------------------------------------------------------------------------
-app.post('/v1/traces', (req: Request, res: Response) => {
-  const out = ingestOtlpTraces(req.body);
-  refreshOtlpServices();
-  runEngines();
-  res.status(200).json(out);
-});
-
-app.post('/v1/logs', (req: Request, res: Response) => {
-  const out = ingestOtlpLogs(req.body);
-  res.status(200).json(out);
-});
-
-app.post('/v1/metrics', (req: Request, res: Response) => {
-  const out = ingestOtlpMetrics(req.body);
-  res.status(200).json(out);
+registerOtlpHttpRoutes(app, {
+  onTracesIngested: () => {
+    refreshOtlpServices();
+    runEngines();
+  },
 });
 
 // JSON 404 for unmatched API / OTLP routes before SPA fallback

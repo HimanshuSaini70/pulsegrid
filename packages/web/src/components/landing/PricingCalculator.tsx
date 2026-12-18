@@ -1,20 +1,34 @@
-import React, { useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
-import { ArrowRight, Calculator, CheckCircle2, Server, Sparkles, TrendingDown, Users, HardDrive } from 'lucide-react';
+import React, { useId, useMemo, useState } from 'react';
 
-interface Preset {
-  label: string;
-  hosts: number;
-  gb: number;
-  seats: number;
+/** PulseGrid Dedicated Cloud list pricing. */
+const DEDICATED_BASE_USD = 299;
+const DEDICATED_INCLUDED_GB = 200;
+const DEDICATED_OVERAGE_PER_GB = 0.2;
+
+/** Datadog public list prices (annual billing). */
+const DD_INFRA_PRO_PER_HOST = 15;
+const DD_APM_PER_HOST = 31;
+const DD_LOG_INGEST_PER_GB = 0.1;
+/** ~1M log events per GB at ~1 KB/event, indexed for 15 days at $1.70 per million events. */
+const DD_LOG_INDEX_PER_GB = 1.7;
+
+const HOSTS_MIN = 1;
+const HOSTS_MAX = 1000;
+const GB_MIN = 0;
+const GB_MAX = 20000;
+
+export function dedicatedCloudMonthly(gb: number): number {
+  return DEDICATED_BASE_USD + Math.max(0, gb - DEDICATED_INCLUDED_GB) * DEDICATED_OVERAGE_PER_GB;
 }
 
-const PRESETS: Preset[] = [
-  { label: 'Startup', hosts: 15, gb: 200, seats: 10 },
-  { label: 'Growth', hosts: 50, gb: 500, seats: 25 },
-  { label: 'Scale-Up', hosts: 150, gb: 2500, seats: 80 },
-  { label: 'Enterprise', hosts: 400, gb: 8000, seats: 200 },
-];
+export function datadogMonthlyEstimate(hosts: number, gb: number, apm: boolean): number {
+  return (
+    hosts * DD_INFRA_PRO_PER_HOST +
+    (apm ? hosts * DD_APM_PER_HOST : 0) +
+    gb * DD_LOG_INGEST_PER_GB +
+    gb * DD_LOG_INDEX_PER_GB
+  );
+}
 
 const formatUsd = (amount: number): string =>
   new Intl.NumberFormat('en-US', {
@@ -23,398 +37,180 @@ const formatUsd = (amount: number): string =>
     maximumFractionDigits: 0,
   }).format(Math.round(amount));
 
+function clampInt(raw: string, min: number, max: number): number {
+  const parsed = Number.parseInt(raw, 10);
+  if (!Number.isFinite(parsed)) return min;
+  return Math.min(max, Math.max(min, parsed));
+}
+
+interface NumberFieldProps {
+  label: string;
+  hint: string;
+  value: number;
+  min: number;
+  max: number;
+  step: number;
+  onChange: (value: number) => void;
+}
+
+const NumberField: React.FC<NumberFieldProps> = ({ label, hint, value, min, max, step, onChange }) => {
+  const id = useId();
+  return (
+    <div>
+      <div className="flex items-baseline justify-between gap-3">
+        <label htmlFor={id} className="text-sm font-medium text-pg-text">
+          {label}
+        </label>
+        <input
+          id={id}
+          type="number"
+          inputMode="numeric"
+          min={min}
+          max={max}
+          step={step}
+          value={value}
+          onChange={(e) => onChange(clampInt(e.target.value, min, max))}
+          className="w-28 rounded-md border border-pg-border bg-pg-bg px-2.5 py-1.5 text-right font-mono text-sm text-pg-text tabular-nums outline-none transition focus:border-[var(--pg-accent)]"
+        />
+      </div>
+      <input
+        type="range"
+        aria-label={`${label} slider`}
+        min={min}
+        max={max}
+        step={step}
+        value={value}
+        onChange={(e) => onChange(clampInt(e.target.value, min, max))}
+        className="mt-3 w-full cursor-pointer accent-[var(--pg-accent)]"
+      />
+      <p className="mt-1 text-xs text-pg-subtle">{hint}</p>
+    </div>
+  );
+};
+
 export const PricingCalculator: React.FC = () => {
-  const [hosts, setHosts] = useState<number>(50);
-  const [gb, setGb] = useState<number>(500);
-  const [seats, setSeats] = useState<number>(25);
+  const [hosts, setHosts] = useState<number>(20);
+  const [gb, setGb] = useState<number>(300);
+  const [apm, setApm] = useState<boolean>(true);
+  const apmId = useId();
 
-  const calc = useMemo(() => {
-    const pulsePro = 19 + gb * 0.15;
-    const pulseEnterprise = 199 + gb * 0.10;
-    const datadog = hosts * 23 + gb * 0.10 + gb * 1.70;
-    const dynatrace = hosts * 29 + gb * 0.20;
-    const newRelic = seats * 49 + gb * 0.35;
+  const { pulsegrid, datadog, annualSavings } = useMemo(() => {
+    const pg = dedicatedCloudMonthly(gb);
+    const dd = datadogMonthlyEstimate(hosts, gb, apm);
+    return { pulsegrid: pg, datadog: dd, annualSavings: (dd - pg) * 12 };
+  }, [hosts, gb, apm]);
 
-    const legacyAvg = (datadog + dynatrace + newRelic) / 3;
-    const bestPulse = Math.min(pulsePro, pulseEnterprise);
-    const annualSavingsVsAvg = Math.max(0, (legacyAvg - pulsePro) * 12);
-    const annualSavingsVsDatadog = Math.max(0, (datadog - pulsePro) * 12);
-    const reductionPctVsAvg = legacyAvg > 0 ? Math.round(((legacyAvg - pulsePro) / legacyAvg) * 100) : 0;
-    const reductionPctVsDatadog = datadog > 0 ? Math.round(((datadog - pulsePro) / datadog) * 100) : 0;
-    const maxMonthly = Math.max(pulsePro, pulseEnterprise, datadog, dynatrace, newRelic, 1);
-
-    const rows = [
-      {
-        id: 'pulsegrid-pro',
-        name: 'PulseGrid Pro Cloud',
-        badge: 'Zero Host / Seat Tax',
-        formula: '$19/mo flat + $0.15/GB ($0/host, $0/seat)',
-        monthly: pulsePro,
-        isPulseGrid: true,
-        barClass: 'bg-emerald-500',
-        textClass: 'text-emerald-400',
-      },
-      {
-        id: 'pulsegrid-enterprise',
-        name: 'PulseGrid Enterprise / BYOC',
-        badge: 'SAML 2.0 · Custom RBAC · VPC',
-        formula: '$199/mo + $0.10/GB ($0/host, $0/seat)',
-        monthly: pulseEnterprise,
-        isPulseGrid: true,
-        barClass: 'bg-cyan-500',
-        textClass: 'text-cyan-400',
-      },
-      {
-        id: 'newrelic',
-        name: 'New Relic (est.)',
-        badge: 'Per-Seat Tax',
-        formula: '$49/full-platform user + $0.35/GB',
-        monthly: newRelic,
-        isPulseGrid: false,
-        barClass: 'bg-amber-500/80',
-        textClass: 'text-pg-muted',
-      },
-      {
-        id: 'dynatrace',
-        name: 'Dynatrace (est.)',
-        badge: 'Per-Host Tax',
-        formula: '$29/host + $0.20/GB logs/traces',
-        monthly: dynatrace,
-        isPulseGrid: false,
-        barClass: 'bg-orange-500/80',
-        textClass: 'text-pg-muted',
-      },
-      {
-        id: 'datadog',
-        name: 'Datadog (est.)',
-        badge: 'Host + Indexed Log Tax',
-        formula: '$23/host + $0.10/GB ingest + $1.70/GB indexed logs',
-        monthly: datadog,
-        isPulseGrid: false,
-        barClass: 'bg-rose-500/80',
-        textClass: 'text-pg-muted',
-      },
-    ];
-
-    return {
-      pulsePro,
-      pulseEnterprise,
-      bestPulse,
-      datadog,
-      dynatrace,
-      newRelic,
-      legacyAvg,
-      annualSavingsVsAvg,
-      annualSavingsVsDatadog,
-      reductionPctVsAvg,
-      reductionPctVsDatadog,
-      maxMonthly,
-      rows,
-    };
-  }, [hosts, gb, seats]);
+  const saves = annualSavings > 0;
 
   return (
-    <div className="rounded-2xl border border-pg-border bg-pg-surface p-5 shadow-xl sm:p-7">
-      {/* Header & Presets */}
-      <div className="flex flex-col gap-4 border-b border-pg-border pb-5 lg:flex-row lg:items-center lg:justify-between">
-        <div>
-          <div className="inline-flex items-center gap-1.5 font-mono text-xs font-semibold uppercase tracking-wider text-emerald-400">
-            <Calculator className="h-3.5 w-3.5" />
-            <span>Interactive SaaS Cost &amp; Savings Calculator</span>
+    <div className="rounded-xl border border-pg-border bg-pg-surface">
+      <div className="border-b border-pg-border px-6 py-5">
+        <h3 className="text-base font-semibold tracking-tight text-pg-text">
+          Estimate your monthly bill
+        </h3>
+        <p className="mt-1 text-sm text-pg-muted">
+          PulseGrid Dedicated Cloud compared with a Datadog estimate for the same footprint.
+        </p>
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-2">
+        {/* Inputs */}
+        <div className="space-y-7 px-6 py-6 md:border-r md:border-pg-border">
+          <NumberField
+            label="Hosts / nodes"
+            hint="Servers, VMs or Kubernetes nodes you monitor."
+            value={hosts}
+            min={HOSTS_MIN}
+            max={HOSTS_MAX}
+            step={1}
+            onChange={setHosts}
+          />
+          <NumberField
+            label="Telemetry per month (GB)"
+            hint="Logs, traces and metrics ingested per month."
+            value={gb}
+            min={GB_MIN}
+            max={GB_MAX}
+            step={10}
+            onChange={setGb}
+          />
+          <div className="flex items-center justify-between gap-4">
+            <label htmlFor={apmId} className="text-sm text-pg-text">
+              Include APM (distributed tracing)
+            </label>
+            <button
+              id={apmId}
+              type="button"
+              role="switch"
+              aria-checked={apm}
+              onClick={() => setApm((v) => !v)}
+              className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border transition ${
+                apm
+                  ? 'border-transparent bg-[var(--pg-accent)]'
+                  : 'border-pg-border-strong bg-pg-elevated'
+              }`}
+            >
+              <span
+                className={`inline-block h-3.5 w-3.5 rounded-full bg-[#ffffff] shadow-sm transition-transform ${
+                  apm ? 'translate-x-[18px]' : 'translate-x-[3px]'
+                }`}
+              />
+            </button>
           </div>
-          <h3 className="mt-1.5 text-xl font-bold tracking-tight text-pg-text sm:text-2xl">
-            See How Much You Save Without Per-Host or Per-Seat Taxes
-          </h3>
-          <p className="mt-1 text-xs text-pg-muted sm:text-sm">
-            Drag the sliders to match your production fleet and compare monthly and annual spend in real time.
-          </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
-          {PRESETS.map((preset) => {
-            const active = hosts === preset.hosts && gb === preset.gb && seats === preset.seats;
-            return (
-              <button
-                key={preset.label}
-                type="button"
-                onClick={() => {
-                  setHosts(preset.hosts);
-                  setGb(preset.gb);
-                  setSeats(preset.seats);
-                }}
-                className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
-                  active
-                    ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-400'
-                    : 'border-pg-border bg-pg-bg text-pg-muted hover:border-pg-border-strong hover:text-pg-text'
+        {/* Results */}
+        <div className="flex flex-col px-6 py-6">
+          <dl className="divide-y divide-pg-border">
+            <div className="flex items-baseline justify-between gap-4 pb-4">
+              <dt className="text-sm text-pg-muted">PulseGrid Dedicated Cloud</dt>
+              <dd className="font-mono text-lg font-semibold text-pg-text tabular-nums">
+                {formatUsd(pulsegrid)}
+                <span className="ml-1 text-xs font-normal text-pg-subtle">/mo</span>
+              </dd>
+            </div>
+            <div className="flex items-baseline justify-between gap-4 py-4">
+              <dt className="text-sm text-pg-muted">Datadog estimate</dt>
+              <dd className="font-mono text-lg font-semibold text-pg-text tabular-nums">
+                {formatUsd(datadog)}
+                <span className="ml-1 text-xs font-normal text-pg-subtle">/mo</span>
+              </dd>
+            </div>
+            <div className="flex items-baseline justify-between gap-4 pt-4">
+              <dt className="text-sm font-medium text-pg-text">You save per year</dt>
+              <dd
+                className={`font-mono text-2xl font-semibold tabular-nums ${
+                  saves ? 'text-[var(--pg-accent)]' : 'text-pg-muted'
                 }`}
               >
-                {preset.label}
-              </button>
-            );
-          })}
+                {saves ? formatUsd(annualSavings) : formatUsd(0)}
+              </dd>
+            </div>
+          </dl>
+
+          {!saves && (
+            <p className="mt-3 text-xs leading-relaxed text-pg-muted">
+              At this size Dedicated Cloud costs more than the estimate. The self-hosted Community
+              edition has every feature and is free.
+            </p>
+          )}
+
+          <p className="mt-auto pt-6 text-xs leading-relaxed text-pg-subtle">
+            PulseGrid: {formatUsd(DEDICATED_BASE_USD)}/mo including {DEDICATED_INCLUDED_GB} GB, then $
+            {DEDICATED_OVERAGE_PER_GB.toFixed(2)}/GB. Datadog: ${DD_INFRA_PRO_PER_HOST}/host
+            Infrastructure Pro{apm ? `, $${DD_APM_PER_HOST}/host APM` : ''}, $
+            {DD_LOG_INGEST_PER_GB.toFixed(2)}/GB log ingest, ~${DD_LOG_INDEX_PER_GB.toFixed(2)}/GB
+            for 15-day log indexing.
+          </p>
         </div>
       </div>
 
-      {/* Sliders + Highlight Card */}
-      <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-12">
-        {/* Controls */}
-        <div className="space-y-5 lg:col-span-5">
-          {/* Hosts / K8s Nodes */}
-          <div className="rounded-xl border border-pg-border bg-pg-bg p-4">
-            <div className="flex items-center justify-between">
-              <label
-                htmlFor="pg-calc-hosts"
-                className="flex items-center gap-2 text-xs font-semibold text-pg-text"
-              >
-                <Server className="h-3.5 w-3.5 text-emerald-400" />
-                <span>Hosts / K8s Nodes</span>
-              </label>
-              <span className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 font-mono text-xs font-bold text-emerald-400">
-                {hosts.toLocaleString()} nodes
-              </span>
-            </div>
-            <input
-              id="pg-calc-hosts"
-              type="range"
-              min={5}
-              max={500}
-              step={5}
-              value={hosts}
-              onChange={(e) => setHosts(Number(e.target.value))}
-              className="mt-3 h-2 w-full cursor-pointer appearance-none rounded-lg bg-pg-elevated accent-emerald-500"
-            />
-            <div className="mt-1.5 flex justify-between font-mono text-[10px] text-pg-subtle">
-              <span>5</span>
-              <span>125</span>
-              <span>250</span>
-              <span>500</span>
-            </div>
-          </div>
-
-          {/* Monthly Telemetry Ingest (GB) */}
-          <div className="rounded-xl border border-pg-border bg-pg-bg p-4">
-            <div className="flex items-center justify-between">
-              <label
-                htmlFor="pg-calc-gb"
-                className="flex items-center gap-2 text-xs font-semibold text-pg-text"
-              >
-                <HardDrive className="h-3.5 w-3.5 text-cyan-400" />
-                <span>Monthly Telemetry Ingest (GB)</span>
-              </label>
-              <span className="rounded-md border border-cyan-500/30 bg-cyan-500/10 px-2 py-0.5 font-mono text-xs font-bold text-cyan-400">
-                {gb.toLocaleString()} GB / mo
-              </span>
-            </div>
-            <input
-              id="pg-calc-gb"
-              type="range"
-              min={50}
-              max={10000}
-              step={50}
-              value={gb}
-              onChange={(e) => setGb(Number(e.target.value))}
-              className="mt-3 h-2 w-full cursor-pointer appearance-none rounded-lg bg-pg-elevated accent-cyan-500"
-            />
-            <div className="mt-1.5 flex justify-between font-mono text-[10px] text-pg-subtle">
-              <span>50 GB</span>
-              <span>2,500 GB</span>
-              <span>5,000 GB</span>
-              <span>10,000 GB</span>
-            </div>
-          </div>
-
-          {/* Team Seats */}
-          <div className="rounded-xl border border-pg-border bg-pg-bg p-4">
-            <div className="flex items-center justify-between">
-              <label
-                htmlFor="pg-calc-seats"
-                className="flex items-center gap-2 text-xs font-semibold text-pg-text"
-              >
-                <Users className="h-3.5 w-3.5 text-amber-400" />
-                <span>Team Seats (Engineers &amp; SREs)</span>
-              </label>
-              <span className="rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 font-mono text-xs font-bold text-amber-400">
-                {seats.toLocaleString()} seats
-              </span>
-            </div>
-            <input
-              id="pg-calc-seats"
-              type="range"
-              min={5}
-              max={250}
-              step={5}
-              value={seats}
-              onChange={(e) => setSeats(Number(e.target.value))}
-              className="mt-3 h-2 w-full cursor-pointer appearance-none rounded-lg bg-pg-elevated accent-amber-500"
-            />
-            <div className="mt-1.5 flex justify-between font-mono text-[10px] text-pg-subtle">
-              <span>5</span>
-              <span>65</span>
-              <span>125</span>
-              <span>250</span>
-            </div>
-          </div>
-        </div>
-
-        {/* Visual Comparison & Annual Savings Highlight */}
-        <div className="flex flex-col justify-between gap-5 lg:col-span-7">
-          {/* Estimated Annual Savings Highlight Card */}
-          <div className="rounded-xl border border-emerald-500/35 bg-emerald-500/10 p-5">
-            <div className="flex flex-wrap items-start justify-between gap-4">
-              <div>
-                <div className="inline-flex items-center gap-1.5 font-mono text-[11px] font-semibold uppercase tracking-wider text-emerald-400">
-                  <TrendingDown className="h-3.5 w-3.5" />
-                  <span>Estimated Annual Savings</span>
-                </div>
-                <div className="mt-2 flex flex-wrap items-baseline gap-2.5">
-                  <span className="font-mono text-3xl font-extrabold tracking-tight text-pg-text sm:text-4xl">
-                    Save ~{formatUsd(calc.annualSavingsVsDatadog)} / yr
-                  </span>
-                  <span className="rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-0.5 font-mono text-xs font-bold text-emerald-400">
-                    {calc.reductionPctVsDatadog}% reduction vs Datadog
-                  </span>
-                </div>
-                <p className="mt-1.5 text-xs leading-relaxed text-pg-muted">
-                  Average annual savings of{' '}
-                  <strong className="font-mono text-pg-text">
-                    {formatUsd(calc.annualSavingsVsAvg)}/year ({calc.reductionPctVsAvg}% lower)
-                  </strong>{' '}
-                  across legacy observability vendors — with{' '}
-                  <strong className="text-pg-text">zero per-seat or per-host tax</strong>.
-                </p>
-              </div>
-
-              <Link
-                to="/login"
-                className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-emerald-500 px-4 py-2 text-xs font-semibold text-zinc-950 transition hover:bg-emerald-400"
-              >
-                <Sparkles className="h-3.5 w-3.5" />
-                <span>Start Free Cloud</span>
-                <ArrowRight className="h-3.5 w-3.5" />
-              </Link>
-            </div>
-          </div>
-
-          {/* Visual Horizontal Bar Comparison */}
-          <div className="rounded-xl border border-pg-border bg-pg-bg p-4 sm:p-5">
-            <div className="mb-3 flex items-center justify-between">
-              <span className="font-mono text-[11px] font-semibold uppercase tracking-wider text-pg-subtle">
-                Estimated Monthly Spend Comparison
-              </span>
-              <span className="font-mono text-[11px] text-pg-subtle">
-                {hosts} hosts · {gb.toLocaleString()} GB · {seats} seats
-              </span>
-            </div>
-
-            <div className="space-y-3.5">
-              {calc.rows.map((row) => {
-                const widthPct = Math.max(3, Math.round((row.monthly / calc.maxMonthly) * 100));
-                return (
-                  <div key={row.id} className="space-y-1">
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                      <div className="flex items-center gap-2">
-                        {row.isPulseGrid && (
-                          <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
-                        )}
-                        <span
-                          className={`font-semibold ${
-                            row.isPulseGrid ? 'text-pg-text' : 'text-pg-muted'
-                          }`}
-                        >
-                          {row.name}
-                        </span>
-                        <span className="hidden rounded border border-pg-border bg-pg-surface px-1.5 py-0.5 font-mono text-[10px] text-pg-subtle sm:inline-block">
-                          {row.badge}
-                        </span>
-                      </div>
-                      <span className={`font-mono text-sm font-bold ${row.textClass}`}>
-                        {formatUsd(row.monthly)}
-                        <span className="text-[11px] font-normal text-pg-subtle">/mo</span>
-                      </span>
-                    </div>
-                    <div className="h-2.5 w-full overflow-hidden rounded-full bg-pg-elevated">
-                      <div
-                        className={`h-full rounded-full transition-all duration-300 ${row.barClass}`}
-                        style={{ width: `${widthPct}%` }}
-                      />
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Detailed Monthly & Annual Breakdown Table */}
-      <div className="mt-6 overflow-x-auto rounded-xl border border-pg-border bg-pg-bg">
-        <table className="w-full min-w-[640px] border-collapse text-left text-xs">
-          <thead>
-            <tr className="border-b border-pg-border bg-pg-elevated/60 font-mono text-[10px] uppercase tracking-wider text-pg-subtle">
-              <th className="px-4 py-3">Platform</th>
-              <th className="px-4 py-3">Pricing Formula</th>
-              <th className="px-4 py-3 text-right">Monthly Est.</th>
-              <th className="px-4 py-3 text-right">Annual Est.</th>
-              <th className="px-4 py-3 text-right">vs PulseGrid Pro</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-pg-border">
-            {calc.rows.map((row) => {
-              const annual = row.monthly * 12;
-              const diffAnnual = (row.monthly - calc.pulsePro) * 12;
-              return (
-                <tr
-                  key={row.id}
-                  className={
-                    row.isPulseGrid
-                      ? 'bg-emerald-500/[0.04]'
-                      : 'transition hover:bg-pg-hover'
-                  }
-                >
-                  <td className="px-4 py-3 font-semibold text-pg-text">
-                    <div className="flex items-center gap-2">
-                      <span>{row.name}</span>
-                      {row.id === 'pulsegrid-pro' && (
-                        <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-400">
-                          Best Value
-                        </span>
-                      )}
-                    </div>
-                  </td>
-                  <td className="px-4 py-3 font-mono text-[11px] text-pg-muted">{row.formula}</td>
-                  <td className="px-4 py-3 text-right font-mono font-semibold text-pg-text">
-                    {formatUsd(row.monthly)}
-                  </td>
-                  <td className="px-4 py-3 text-right font-mono text-pg-muted">
-                    {formatUsd(annual)}
-                  </td>
-                  <td className="px-4 py-3 text-right font-mono font-semibold">
-                    {row.id === 'pulsegrid-pro' ? (
-                      <span className="text-emerald-400">Baseline</span>
-                    ) : row.id === 'pulsegrid-enterprise' ? (
-                      <span className="text-cyan-400">
-                        {diffAnnual <= 0
-                          ? `Save ${formatUsd(Math.abs(diffAnnual))}/yr`
-                          : `+${formatUsd(diffAnnual)}/yr`}
-                      </span>
-                    ) : (
-                      <span className="text-rose-400">+{formatUsd(diffAnnual)}/yr</span>
-                    )}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
-
-      {/* Footnote */}
-      <p className="mt-4 text-[11px] leading-relaxed text-pg-subtle">
-        * Estimates are illustrative and based on typical published list rates for standard infrastructure,
-        APM, and log observability tiers (Datadog: $23/host + $0.10/GB ingest + $1.70/GB indexed logs;
-        Dynatrace: $29/host + $0.20/GB logs &amp; traces; New Relic: $49/full-platform user + $0.35/GB).
-        Actual enterprise contract pricing may vary by commitment volume, retention, and add-on modules.
+      <p className="border-t border-pg-border px-6 py-3.5 text-xs text-pg-subtle">
+        Estimate based on Datadog&apos;s public list prices (annual billing); your contract may
+        differ. Excludes custom metrics, RUM and synthetics.
       </p>
     </div>
   );
 };
+
+export default PricingCalculator;

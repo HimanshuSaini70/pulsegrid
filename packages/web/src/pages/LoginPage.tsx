@@ -52,7 +52,7 @@ export const LoginPage: React.FC = () => {
   );
 
   const [mode, setMode] = useState<AuthMode>('signin');
-  const [orgNameHeader, setOrgNameHeader] = useState<string>('PulseGrid Observability');
+  const [orgNameHeader, setOrgNameHeader] = useState<string | null>(null);
   const [ssoProviders, setSsoProviders] = useState<PublicSsoProvider[]>([]);
   const [ssoEnforced, setSsoEnforced] = useState(false);
 
@@ -243,10 +243,13 @@ export const LoginPage: React.FC = () => {
             <h1 className="text-xl font-semibold tracking-tight text-pg-text">
               {mode === 'signin' ? 'Sign in to PulseGrid' : 'Create your workspace'}
             </h1>
-            <p className="mt-1.5 text-xs text-pg-muted">{orgNameHeader}</p>
+            <p className="mt-1.5 text-sm text-pg-muted">
+              {orgNameHeader ??
+                (mode === 'signin' ? 'Welcome back.' : 'Set up your account in under a minute.')}
+            </p>
           </div>
 
-          <div className="rounded-xl border border-pg-border bg-pg-surface p-6 shadow-sm">
+          <div className="rounded-xl border border-pg-border bg-pg-surface p-6 sm:p-7">
             {/* Mode Switcher */}
             <div className="mb-5 grid grid-cols-2 rounded-lg border border-pg-border bg-pg-bg p-0.5">
               <button
@@ -261,7 +264,7 @@ export const LoginPage: React.FC = () => {
                     : 'border border-transparent text-pg-muted hover:text-pg-text'
                 }`}
               >
-                Sign In
+                Sign in
               </button>
               <button
                 type="button"
@@ -275,7 +278,7 @@ export const LoginPage: React.FC = () => {
                     : 'border border-transparent text-pg-muted hover:text-pg-text'
                 }`}
               >
-                Create Account
+                Create account
               </button>
             </div>
 
@@ -350,7 +353,7 @@ export const LoginPage: React.FC = () => {
                         onChange={(e) => setName(e.target.value)}
                         placeholder="Alex Rivera"
                         required
-                        className="w-full rounded-lg border border-pg-border bg-pg-bg py-2 pl-9 pr-3 text-xs text-pg-text placeholder-pg-subtle outline-none transition focus:border-[var(--pg-accent)]"
+                        className="w-full rounded-lg border border-pg-border bg-pg-bg py-2 pl-9 pr-3 text-sm text-pg-text placeholder-pg-subtle outline-none transition focus:border-[var(--pg-accent)]"
                       />
                     </div>
                   </div>
@@ -370,7 +373,7 @@ export const LoginPage: React.FC = () => {
                         value={workspaceName}
                         onChange={(e) => setWorkspaceName(e.target.value)}
                         placeholder="Acme Engineering"
-                        className="w-full rounded-lg border border-pg-border bg-pg-bg py-2 pl-9 pr-3 text-xs text-pg-text placeholder-pg-subtle outline-none transition focus:border-[var(--pg-accent)]"
+                        className="w-full rounded-lg border border-pg-border bg-pg-bg py-2 pl-9 pr-3 text-sm text-pg-text placeholder-pg-subtle outline-none transition focus:border-[var(--pg-accent)]"
                       />
                     </div>
                   </div>
@@ -394,7 +397,7 @@ export const LoginPage: React.FC = () => {
                     placeholder="you@company.com"
                     required
                     autoComplete="email"
-                    className="w-full rounded-lg border border-pg-border bg-pg-bg py-2 pl-9 pr-3 text-xs text-pg-text placeholder-pg-subtle outline-none transition focus:border-[var(--pg-accent)]"
+                    className="w-full rounded-lg border border-pg-border bg-pg-bg py-2 pl-9 pr-3 text-sm text-pg-text placeholder-pg-subtle outline-none transition focus:border-[var(--pg-accent)]"
                   />
                 </div>
               </div>
@@ -416,7 +419,7 @@ export const LoginPage: React.FC = () => {
                     placeholder="••••••••••••"
                     required
                     autoComplete={mode === 'signin' ? 'current-password' : 'new-password'}
-                    className="w-full rounded-lg border border-pg-border bg-pg-bg py-2 pl-9 pr-3 text-xs text-pg-text placeholder-pg-subtle outline-none transition focus:border-[var(--pg-accent)]"
+                    className="w-full rounded-lg border border-pg-border bg-pg-bg py-2 pl-9 pr-3 text-sm text-pg-text placeholder-pg-subtle outline-none transition focus:border-[var(--pg-accent)]"
                   />
                 </div>
               </div>
@@ -432,8 +435,8 @@ export const LoginPage: React.FC = () => {
                       ? 'Signing in…'
                       : 'Creating account…'
                     : mode === 'signin'
-                      ? 'Sign In'
-                      : 'Create Account'}
+                      ? 'Sign in'
+                      : 'Create account'}
                 </span>
                 <ArrowRight className="h-3.5 w-3.5" />
               </button>
@@ -442,7 +445,7 @@ export const LoginPage: React.FC = () => {
             {/* Divider + Read-Only Demo CTA */}
             <div className="relative my-5 flex items-center">
               <div className="flex-1 border-t border-pg-border" />
-              <span className="px-2.5 text-[11px] text-pg-subtle">or try instantly</span>
+              <span className="px-2.5 text-[11px] text-pg-subtle">or</span>
               <div className="flex-1 border-t border-pg-border" />
             </div>
 
@@ -453,16 +456,18 @@ export const LoginPage: React.FC = () => {
               className="flex w-full items-center justify-center gap-2 rounded-lg border border-pg-border-strong bg-pg-bg px-4 py-2.5 text-xs font-medium text-pg-text transition hover:bg-pg-hover disabled:opacity-50 cursor-pointer"
             >
               <Eye className="h-3.5 w-3.5 text-[var(--pg-accent)]" />
-              <span>
-                {demoLoading
-                  ? 'Starting read-only demo…'
-                  : 'Explore Live Demo (Read-Only Viewer)'}
-              </span>
+              <span>{demoLoading ? 'Starting demo…' : 'Explore live demo'}</span>
             </button>
+            <p className="mt-2 text-center text-[11px] text-pg-subtle">
+              Read-only access to a sample environment. No account needed.
+            </p>
           </div>
 
-          <p className="mt-5 text-center text-[11px] text-pg-subtle">
-            Protected by scrypt password hashing, OAuth2 / SAML 2.0 SSO &amp; RBAC.
+          <p className="mt-6 text-center text-xs text-pg-muted">
+            New here?{' '}
+            <Link to="/docs" className="font-medium text-[var(--pg-accent)] hover:underline">
+              Read the docs
+            </Link>
           </p>
         </div>
       </main>

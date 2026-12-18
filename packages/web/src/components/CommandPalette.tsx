@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   Bot,
   CornerDownLeft,
+  FlaskConical,
   FileText,
   GitBranch,
   Globe,
@@ -14,6 +15,7 @@ import {
   Plug,
   Search,
   Server,
+  Settings,
   Sliders,
   Sparkles,
   Sun,
@@ -22,12 +24,13 @@ import {
 } from 'lucide-react';
 import { useTheme } from '../theme/ThemeProvider';
 import { useAuth } from './AuthGate';
+import { canUseDemoTools } from '../pages/SettingsPage';
 
 interface PaletteItem {
   id: string;
   label: string;
   subtitle?: string;
-  group: 'Monitor' | 'Investigate' | 'Reliability' | 'Platform' | 'Quick Actions';
+  group: 'Monitor' | 'Investigate' | 'Reliability' | 'Workspace' | 'Settings' | 'Quick Actions';
   keywords: string[];
   icon: React.ComponentType<{ className?: string }>;
   run: () => void;
@@ -43,7 +46,8 @@ const GROUP_ORDER: Array<PaletteItem['group']> = [
   'Monitor',
   'Investigate',
   'Reliability',
-  'Platform',
+  'Workspace',
+  'Settings',
   'Quick Actions',
 ];
 
@@ -54,7 +58,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
 }) => {
   const navigate = useNavigate();
   const { resolved, setTheme } = useTheme();
-  const { logout } = useAuth();
+  const { user, role, isDemoViewer, logout } = useAuth();
+  const showDemoTools = canUseDemoTools(user, role, isDemoViewer);
   const [query, setQuery] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -71,7 +76,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       {
         id: 'nav-overview',
         label: 'Overview',
-        subtitle: 'Cluster KPIs, live topology & active incidents',
+        subtitle: 'Health of your services at a glance',
         group: 'Monitor',
         keywords: ['home', 'summary', 'health', 'kpis'],
         icon: LayoutDashboard,
@@ -80,7 +85,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       {
         id: 'nav-dashboards',
         label: 'Dashboards',
-        subtitle: 'Prebuilt & custom TSDB visualizations',
+        subtitle: 'Built-in and custom charts',
         group: 'Monitor',
         keywords: ['charts', 'metrics', 'boards', 'grafana'],
         icon: LayoutGrid,
@@ -89,7 +94,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       {
         id: 'nav-infra',
         label: 'Infrastructure',
-        subtitle: 'Kubernetes pods, nodes & host telemetry',
+        subtitle: 'Hosts, containers and Kubernetes',
         group: 'Monitor',
         keywords: ['k8s', 'kubernetes', 'hosts', 'pods', 'nodes', 'cpu', 'memory'],
         icon: Server,
@@ -99,7 +104,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       {
         id: 'nav-traces',
         label: 'Traces',
-        subtitle: 'Distributed APM spans & latency waterfalls',
+        subtitle: 'Follow requests across services',
         group: 'Investigate',
         keywords: ['apm', 'spans', 'waterfall', 'latency'],
         icon: GitBranch,
@@ -108,7 +113,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       {
         id: 'nav-logs',
         label: 'Logs',
-        subtitle: 'Structured log search & pattern clustering',
+        subtitle: 'Search and group application logs',
         group: 'Investigate',
         keywords: ['errors', 'search', 'patterns', 'stdout'],
         icon: FileText,
@@ -117,7 +122,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       {
         id: 'nav-alerts',
         label: 'Alerts',
-        subtitle: 'Stateful rules, silences & Causal RCA',
+        subtitle: 'Alert rules, incidents and notifications',
         group: 'Investigate',
         keywords: ['incidents', 'rca', 'pagerduty', 'slack', 'notifications'],
         icon: AlertTriangle,
@@ -127,7 +132,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       {
         id: 'nav-slo',
         label: 'SLOs',
-        subtitle: 'Multi-window error budgets & burn rates',
+        subtitle: 'Reliability targets and error budgets',
         group: 'Reliability',
         keywords: ['sla', 'budget', 'burn', 'availability'],
         icon: Target,
@@ -136,63 +141,86 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       {
         id: 'nav-uptime',
         label: 'Uptime',
-        subtitle: 'Synthetic HTTP & TLS certificate probes',
+        subtitle: 'Website, API and certificate checks',
         group: 'Reliability',
         keywords: ['synthetic', 'blackbox', 'tls', 'http', 'probes'],
         icon: Globe,
         run: () => go('/console/uptime'),
       },
-      // Platform
+      // Workspace
       {
         id: 'nav-ai',
         label: 'AI Copilot',
-        subtitle: 'Guardrailed AI SRE investigation & remediation',
-        group: 'Platform',
-        keywords: ['sre', 'assistant', 'llm', 'chat', 'remediation'],
+        subtitle: 'Ask questions about your systems in plain English',
+        group: 'Workspace',
+        keywords: ['sre', 'assistant', 'llm', 'chat', 'ask', 'ai'],
         icon: Sparkles,
         run: () => go('/console/ai'),
       },
       {
-        id: 'nav-integrations',
-        label: 'Integrations',
-        subtitle: 'OpenTelemetry 1-command Quick Connect',
-        group: 'Platform',
-        keywords: ['otel', 'otlp', 'connect', 'agents', 'sdk'],
+        id: 'nav-connect-data',
+        label: 'Connect Data',
+        subtitle: 'Send metrics, logs and traces from your apps and servers',
+        group: 'Workspace',
+        keywords: ['integrations', 'otel', 'opentelemetry', 'otlp', 'agents', 'sdk', 'install', 'onboarding'],
         icon: Plug,
         run: () => go('/console/integrations'),
       },
       {
-        id: 'nav-users',
-        label: 'Access & SSO',
-        subtitle: 'Users, RBAC roles, OAuth2/SAML & API keys',
-        group: 'Platform',
-        keywords: ['iam', 'rbac', 'saml', 'oauth', 'oidc', 'keys', 'audit'],
-        icon: Users,
-        run: () => go('/console/users'),
+        id: 'nav-settings',
+        label: 'Settings',
+        subtitle: 'Features, access, AI agents and more',
+        group: 'Workspace',
+        keywords: ['preferences', 'configuration', 'admin'],
+        icon: Settings,
+        run: () => go('/console/settings'),
       },
+      // Settings sections
       {
-        id: 'nav-modules',
-        label: 'Modules',
-        subtitle: 'Enable or disable telemetry collectors',
-        group: 'Platform',
-        keywords: ['plugins', 'settings', 'features'],
+        id: 'nav-settings-features',
+        label: 'Features',
+        subtitle: 'Turn monitoring features on or off',
+        group: 'Settings',
+        keywords: ['modules', 'toggles', 'plugins', 'enable', 'disable', 'self-hosting', 'helm', 'docker'],
         icon: Sliders,
-        run: () => go('/console/modules'),
+        run: () => go('/console/settings?tab=features'),
       },
       {
-        id: 'nav-mcp',
-        label: 'MCP Studio',
-        subtitle: 'Inspect & execute 28 native MCP tools',
-        group: 'Platform',
-        keywords: ['tools', 'model context protocol', 'sandbox'],
-        icon: Bot,
-        run: () => go('/console/mcp'),
+        id: 'nav-settings-access',
+        label: 'Access & SSO',
+        subtitle: 'Users, roles, single sign-on and API keys',
+        group: 'Settings',
+        keywords: ['users', 'iam', 'rbac', 'roles', 'saml', 'oauth', 'oidc', 'sso', 'api keys', 'audit', 'invite'],
+        icon: Users,
+        run: () => go('/console/settings?tab=access'),
       },
+      {
+        id: 'nav-settings-mcp',
+        label: 'AI agents & MCP',
+        subtitle: 'Connect Claude, Cursor or VS Code and try tools',
+        group: 'Settings',
+        keywords: ['mcp', 'model context protocol', 'tools', 'claude', 'cursor', 'windsurf', 'agents'],
+        icon: Bot,
+        run: () => go('/console/settings?tab=mcp'),
+      },
+      ...(showDemoTools
+        ? [
+            {
+              id: 'nav-settings-demo',
+              label: 'Demo tools',
+              subtitle: 'Sample traffic and simulated incidents',
+              group: 'Settings' as const,
+              keywords: ['demo', 'chaos', 'simulate', 'incident', 'sample', 'traffic', 'workload', 'test'],
+              icon: FlaskConical,
+              run: () => go('/console/settings?tab=demo'),
+            },
+          ]
+        : []),
       // Quick Actions
       {
         id: 'action-theme',
-        label: resolved === 'dark' ? 'Switch to Light Theme' : 'Switch to Dark Theme',
-        subtitle: 'Toggle console color appearance',
+        label: resolved === 'dark' ? 'Switch to light theme' : 'Switch to dark theme',
+        subtitle: 'Change how the console looks',
         group: 'Quick Actions',
         keywords: ['theme', 'dark', 'light', 'appearance', 'mode'],
         icon: resolved === 'dark' ? Sun : Moon,
@@ -203,8 +231,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       },
       {
         id: 'action-copilot',
-        label: 'Open AI Copilot Drawer',
-        subtitle: 'Ask PulseGrid SRE about current incidents',
+        label: 'Ask AI Copilot',
+        subtitle: 'Open the AI Copilot panel on this page',
         group: 'Quick Actions',
         keywords: ['ai', 'ask', 'copilot', 'drawer', 'sre'],
         icon: Sparkles,
@@ -219,8 +247,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       },
       {
         id: 'action-logout',
-        label: 'Sign Out',
-        subtitle: 'End current PulseGrid session',
+        label: 'Sign out',
+        subtitle: 'End your PulseGrid session',
         group: 'Quick Actions',
         keywords: ['logout', 'exit', 'leave', 'account'],
         icon: LogOut,
@@ -230,7 +258,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         },
       },
     ];
-  }, [logout, navigate, onOpenChange, onOpenCopilot, resolved, setTheme]);
+  }, [logout, navigate, onOpenChange, onOpenCopilot, resolved, setTheme, showDemoTools]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();

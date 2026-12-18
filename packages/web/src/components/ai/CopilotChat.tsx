@@ -258,7 +258,7 @@ export const CopilotChat: React.FC<CopilotChatProps> = ({
         role: 'assistant',
         content: '',
         toolSteps: [],
-        statusText: 'Connecting to AI SRE Copilot...',
+        statusText: 'Connecting to AI Copilot…',
         createdAt: new Date().toISOString(),
       };
 
@@ -623,66 +623,75 @@ export const CopilotChat: React.FC<CopilotChatProps> = ({
       {/* Live Status Header */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-pg-border bg-pg-surface px-4 py-2.5">
         <div className="flex flex-wrap items-center gap-2 text-xs">
-          <div className="inline-flex items-center gap-2 rounded-full border border-pg-border-strong bg-pg-bg px-2.5 py-1">
+          <div className="inline-flex items-center gap-2 rounded-full border border-pg-border bg-pg-bg px-2.5 py-1">
             <span
               className={`h-2 w-2 rounded-full ${
                 statusLoading
                   ? 'bg-pg-subtle animate-pulse'
                   : isReachable
-                    ? 'bg-emerald-400'
-                    : 'bg-amber-400'
+                    ? 'bg-emerald-500'
+                    : 'bg-amber-500'
               }`}
             />
-            <span className="font-mono text-[11px] font-medium text-pg-text">
+            <span className="text-[11px] font-medium text-pg-text">
               {statusLoading
-                ? 'Checking AI...'
+                ? 'Checking AI…'
                 : status?.provider === 'none'
-                  ? 'Data-Only'
-                  : `${status?.provider ?? 'ollama'} · ${status?.model || 'unconfigured'}`}
+                  ? 'AI model off'
+                  : `${status?.provider ?? 'ollama'} · ${status?.model || 'no model set'}`}
             </span>
           </div>
 
           {status && (
             <span
-              className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[10px] ${
+              title={
                 status.mcpConnected
-                  ? 'border-cyan-500/30 bg-cyan-500/10 text-cyan-300'
-                  : 'border-amber-500/30 bg-amber-500/10 text-amber-300'
+                  ? 'Number of tools the Copilot can use in the current mode'
+                  : 'The Copilot cannot reach the PulseGrid tool server right now'
+              }
+              className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] ${
+                status.mcpConnected
+                  ? 'border-pg-border bg-pg-bg text-pg-muted'
+                  : 'border-amber-500/30 bg-amber-500/10 text-amber-400'
               }`}
             >
-              <Wrench className="h-2.5 w-2.5" />
-              <span>MCP {status.toolsCount ?? 0} tools</span>
+              <Wrench className="h-3 w-3" />
+              <span>
+                {status.mcpConnected
+                  ? `${status.toolsCount} ${status.toolsCount === 1 ? 'tool' : 'tools'} available`
+                  : 'Tools offline'}
+              </span>
             </span>
           )}
 
           {/* 3-Mode Segmented Switcher */}
           <div
             role="group"
-            aria-label="AI Execution Mode"
-            className="inline-flex items-center rounded-lg border border-pg-border-strong bg-pg-bg p-0.5"
+            aria-label="AI Copilot mode"
+            className="inline-flex items-center rounded-lg border border-pg-border bg-pg-bg p-0.5"
           >
             {(
               [
                 {
                   id: 'readonly' as AiMode,
                   label: 'Read-Only',
-                  title: 'Read-Only: inspect telemetry only',
+                  title: 'Read-only: the Copilot can look at data but never change anything',
                   Icon: Lock,
-                  activeClass: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35',
+                  activeClass: 'bg-pg-surface text-pg-text border-pg-border-strong shadow-sm',
                 },
                 {
                   id: 'plan' as AiMode,
                   label: 'Plan',
-                  title: 'Plan: Propose & Approve write actions',
+                  title: 'Plan: the Copilot proposes changes and waits for your approval',
                   Icon: Shield,
-                  activeClass: 'bg-cyan-500/15 text-cyan-300 border-cyan-500/35',
+                  activeClass: 'bg-pg-accent/10 text-pg-accent border-pg-accent/30',
                 },
                 {
                   id: 'action' as AiMode,
                   label: 'Action',
-                  title: 'Action: Scoped Auto-Run within guardrails',
+                  title: 'Action: the Copilot can make allowed changes on its own',
                   Icon: Zap,
-                  activeClass: 'bg-amber-500/15 text-amber-300 border-amber-500/35',
+                  activeClass: 'bg-amber-500/10 text-amber-400 border-amber-500/30',
                 },
               ]
             ).map((opt) => {
@@ -696,16 +705,16 @@ export const CopilotChat: React.FC<CopilotChatProps> = ({
                   title={opt.title}
                   disabled={switchingMode !== null}
                   onClick={() => void handleModeSwitch(opt.id)}
-                  className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-[10px] font-medium transition cursor-pointer disabled:opacity-60 ${
+                  className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium transition cursor-pointer disabled:opacity-60 ${
                     isActive
                       ? opt.activeClass
                       : 'border-transparent text-pg-muted hover:text-pg-text'
                   }`}
                 >
                   {isBusy ? (
-                    <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                    <Loader2 className="h-3 w-3 animate-spin" />
                   ) : (
-                    <Icon className="h-2.5 w-2.5" />
+                    <Icon className="h-3 w-3" />
                   )}
                   <span>{opt.label}</span>
                 </button>
@@ -718,13 +727,13 @@ export const CopilotChat: React.FC<CopilotChatProps> = ({
           <button
             type="button"
             onClick={() => setAuditOpen(true)}
-            title="View AI Action Proposals & Audit Log"
-            className="inline-flex items-center gap-1 rounded-lg border border-pg-border-strong bg-pg-bg px-2.5 py-1 text-[11px] font-medium text-pg-text hover:bg-pg-hover cursor-pointer"
+            title="Changes the Copilot proposed or made"
+            className="inline-flex items-center gap-1 rounded-lg border border-pg-border bg-pg-bg px-2.5 py-1 text-[11px] font-medium text-pg-text hover:bg-pg-hover cursor-pointer"
           >
-            <ClipboardList className="h-3 w-3 text-cyan-400" />
-            <span>Audit Log</span>
+            <ClipboardList className="h-3 w-3 text-pg-muted" />
+            <span>Activity</span>
             {pendingCount > 0 && (
-              <span className="ml-0.5 rounded-full bg-amber-500/20 px-1.5 py-0.2 font-mono text-[10px] font-semibold text-amber-300">
+              <span className="ml-0.5 rounded-full bg-amber-500/15 px-1.5 text-[10px] font-semibold tabular-nums text-amber-400">
                 {pendingCount}
               </span>
             )}
@@ -734,7 +743,7 @@ export const CopilotChat: React.FC<CopilotChatProps> = ({
               type="button"
               onClick={handleClear}
               title="Clear chat history"
-              className="inline-flex items-center gap-1 rounded-lg border border-pg-border-strong bg-pg-bg px-2.5 py-1 text-[11px] text-pg-muted hover:text-rose-300 cursor-pointer"
+              className="inline-flex items-center gap-1 rounded-lg border border-pg-border bg-pg-bg px-2.5 py-1 text-[11px] text-pg-muted hover:bg-pg-hover hover:text-pg-text cursor-pointer"
             >
               <Trash2 className="h-3 w-3" />
               <span>Clear chat</span>
@@ -743,10 +752,10 @@ export const CopilotChat: React.FC<CopilotChatProps> = ({
           <button
             type="button"
             onClick={() => setSettingsOpen(true)}
-            title="AI Copilot Settings"
-            className="inline-flex items-center gap-1 rounded-lg border border-pg-border-strong bg-pg-bg px-2.5 py-1 text-[11px] font-medium text-pg-text hover:bg-pg-hover cursor-pointer"
+            title="Choose the AI model and what the Copilot is allowed to do"
+            className="inline-flex items-center gap-1 rounded-lg border border-pg-border bg-pg-bg px-2.5 py-1 text-[11px] font-medium text-pg-text hover:bg-pg-hover cursor-pointer"
           >
-            <Settings className="h-3 w-3 text-cyan-400" />
+            <Settings className="h-3 w-3 text-pg-muted" />
             <span>Settings</span>
           </button>
         </div>
@@ -754,21 +763,21 @@ export const CopilotChat: React.FC<CopilotChatProps> = ({
 
       {/* Unreachable / Setup Banner */}
       {!statusLoading && (!status || !isReachable) && (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-[11px] text-amber-200">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/25 bg-amber-500/10 px-4 py-2 text-[11px] text-pg-text">
           <div className="flex items-center gap-2">
             <AlertCircle className="h-3.5 w-3.5 shrink-0 text-amber-400" />
             <span>
               {status?.provider === 'none'
-                ? 'AI provider is set to Disabled.'
-                : 'LLM endpoint is unreachable. Run Ollama locally (`ollama pull qwen3:4b-instruct-2507-q4_K_M`) or configure OpenAI / Gemini in Settings.'}
+                ? 'No AI model is turned on. The Copilot can still show data, but it cannot answer questions.'
+                : 'The AI model cannot be reached. Start Ollama on this server or connect OpenAI or Gemini in Settings.'}
             </span>
           </div>
           <button
             type="button"
             onClick={() => setSettingsOpen(true)}
-            className="rounded border border-amber-400/40 bg-amber-500/15 px-2 py-0.5 font-mono text-[10px] font-semibold text-pg-text hover:bg-amber-500/25 cursor-pointer"
+            className="rounded-md border border-pg-border-strong bg-pg-surface px-2 py-0.5 text-[11px] font-medium text-pg-text hover:bg-pg-hover cursor-pointer"
           >
-            Configure LLM
+            Set up AI model
           </button>
         </div>
       )}
@@ -777,14 +786,14 @@ export const CopilotChat: React.FC<CopilotChatProps> = ({
       <div className={`flex-1 overflow-y-auto ${compact ? 'p-3 space-y-3' : 'p-5 space-y-4'}`}>
         {messages.length === 0 ? (
           <div className="mx-auto flex max-w-xl flex-col items-center justify-center py-8 text-center space-y-4">
-            <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-emerald-500/35 bg-emerald-500/10 text-emerald-400">
+            <div className="flex h-10 w-10 items-center justify-center rounded-lg border border-pg-accent/30 bg-pg-accent/10 text-pg-accent">
               <Sparkles className="h-5 w-5" />
             </div>
             <div className="space-y-1">
-              <h3 className="text-sm font-bold text-pg-text">PulseGrid AI SRE Copilot</h3>
+              <h3 className="text-sm font-semibold text-pg-text">What would you like to know?</h3>
               <p className="text-xs text-pg-muted">
-                Ask questions in natural language. The Copilot queries live metrics, traces, logs,
-                Kubernetes pods, alerts, and RCA via PulseGrid MCP tools.
+                The Copilot looks up your live metrics, logs, traces, Kubernetes pods and alerts to
+                answer. Try one of these:
               </p>
             </div>
 
@@ -795,7 +804,7 @@ export const CopilotChat: React.FC<CopilotChatProps> = ({
                   type="button"
                   disabled={streaming}
                   onClick={() => void sendMessage(prompt)}
-                  className="rounded-lg border border-pg-border-strong bg-pg-surface px-3 py-1.5 text-left text-xs text-pg-text transition hover:border-emerald-500/45 hover:bg-pg-hover cursor-pointer"
+                  className="rounded-lg border border-pg-border bg-pg-surface px-3 py-1.5 text-left text-xs text-pg-text transition hover:border-pg-accent/40 hover:bg-pg-hover cursor-pointer"
                 >
                   {prompt}
                 </button>
@@ -809,7 +818,7 @@ export const CopilotChat: React.FC<CopilotChatProps> = ({
               className={`flex gap-2.5 ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}
             >
               {msg.role === 'assistant' && (
-                <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-emerald-500/30 bg-emerald-500/10 text-emerald-400">
+                <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-pg-accent/30 bg-pg-accent/10 text-pg-accent">
                   <Bot className="h-3.5 w-3.5" />
                 </div>
               )}
@@ -817,13 +826,13 @@ export const CopilotChat: React.FC<CopilotChatProps> = ({
               <div
                 className={`max-w-[88%] rounded-xl border px-3.5 py-2.5 space-y-2 ${
                   msg.role === 'user'
-                    ? 'border-cyan-500/35 bg-cyan-500/10 text-pg-text'
+                    ? 'border-pg-accent/30 bg-pg-accent/10 text-pg-text'
                     : 'border-pg-border bg-pg-surface text-pg-text'
                 }`}
               >
                 {msg.context?.entity && msg.role === 'user' && (
-                  <div className="font-mono text-[10px] text-cyan-300">
-                    Context: {msg.context.entity.type}:{msg.context.entity.id}
+                  <div className="text-[11px] text-pg-muted">
+                    About {msg.context.entity.type}: <span className="font-mono">{msg.context.entity.id}</span>
                   </div>
                 )}
 
@@ -839,7 +848,7 @@ export const CopilotChat: React.FC<CopilotChatProps> = ({
                           <span className="flex items-center gap-1.5 font-mono">
                             <ChevronRight className="h-3 w-3 text-pg-subtle transition group-open:rotate-90" />
                             {step.status === 'running' ? (
-                              <Loader2 className="h-3 w-3 animate-spin text-cyan-400" />
+                              <Loader2 className="h-3 w-3 animate-spin text-pg-accent" />
                             ) : step.status === 'error' ? (
                               <AlertCircle className="h-3 w-3 text-rose-400" />
                             ) : (
@@ -861,7 +870,7 @@ export const CopilotChat: React.FC<CopilotChatProps> = ({
                           {step.args !== undefined && (
                             <div>
                               <div className="text-pg-subtle">Args:</div>
-                              <pre className="overflow-x-auto text-cyan-300">
+                              <pre className="overflow-x-auto text-pg-text">
                                 {JSON.stringify(step.args, null, 2)}
                               </pre>
                             </div>
@@ -879,7 +888,7 @@ export const CopilotChat: React.FC<CopilotChatProps> = ({
                 )}
 
                 {msg.statusText && (
-                  <div className="flex items-center gap-2 font-mono text-[11px] text-cyan-300">
+                  <div className="flex items-center gap-2 text-[11px] text-pg-muted">
                     <Loader2 className="h-3 w-3 animate-spin" />
                     <span>{msg.statusText}</span>
                   </div>
@@ -916,12 +925,12 @@ export const CopilotChat: React.FC<CopilotChatProps> = ({
                     <button
                       type="button"
                       onClick={() => void handleCopy(msg.id, msg.content)}
-                      className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[10px] text-pg-subtle hover:bg-pg-hover hover:text-pg-text cursor-pointer"
+                      className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-pg-subtle hover:bg-pg-hover hover:text-pg-text cursor-pointer"
                     >
                       {copiedId === msg.id ? (
                         <>
                           <Check className="h-3 w-3 text-emerald-400" />
-                          <span className="text-emerald-300">Copied</span>
+                          <span className="text-pg-text">Copied</span>
                         </>
                       ) : (
                         <>
@@ -935,7 +944,7 @@ export const CopilotChat: React.FC<CopilotChatProps> = ({
               </div>
 
               {msg.role === 'user' && (
-                <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-cyan-500/30 bg-cyan-500/10 text-cyan-300">
+                <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-pg-border bg-pg-elevated text-pg-muted">
                   <User className="h-3.5 w-3.5" />
                 </div>
               )}
@@ -954,7 +963,7 @@ export const CopilotChat: React.FC<CopilotChatProps> = ({
               type="button"
               disabled={streaming}
               onClick={() => void sendMessage(prompt)}
-              className="rounded-md border border-pg-border bg-pg-bg px-2 py-1 text-[11px] text-pg-muted hover:border-emerald-500/35 hover:text-pg-text disabled:opacity-50 cursor-pointer"
+              className="rounded-md border border-pg-border bg-pg-bg px-2 py-1 text-[11px] text-pg-muted hover:border-pg-accent/40 hover:text-pg-text disabled:opacity-50 cursor-pointer"
             >
               {prompt}
             </button>
@@ -968,9 +977,9 @@ export const CopilotChat: React.FC<CopilotChatProps> = ({
         className="border-t border-pg-border bg-pg-surface p-3"
       >
         {context?.entity && (
-          <div className="mb-2 flex items-center gap-1.5 font-mono text-[10px] text-cyan-300">
-            <span>Scoped to {context.entity.type}:</span>
-            <span className="rounded border border-cyan-500/30 bg-cyan-500/10 px-1.5 py-0.5">
+          <div className="mb-2 flex items-center gap-1.5 text-[11px] text-pg-muted">
+            <span>Asking about {context.entity.type}:</span>
+            <span className="rounded border border-pg-accent/30 bg-pg-accent/10 px-1.5 py-0.5 font-mono text-pg-text">
               {context.entity.id}
             </span>
           </div>
@@ -981,14 +990,14 @@ export const CopilotChat: React.FC<CopilotChatProps> = ({
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={handleKeyDown}
-            placeholder="Ask AI SRE Copilot about latency, errors, pods, alerts, or traces..."
-            className="flex-1 resize-none rounded-lg border border-pg-border-strong bg-pg-bg px-3 py-2 text-xs text-pg-text placeholder-pg-subtle outline-none focus:border-emerald-500/50"
+            placeholder="Ask about latency, errors, pods, alerts or traces…"
+            className="flex-1 resize-none rounded-lg border border-pg-border-strong bg-pg-bg px-3 py-2 text-xs text-pg-text placeholder-pg-subtle outline-none focus:border-pg-accent/50"
           />
           {streaming ? (
             <button
               type="button"
               onClick={handleStop}
-              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-500/15 px-3.5 text-xs font-semibold text-rose-300 hover:bg-rose-500/25 cursor-pointer"
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-pg-border-strong bg-pg-surface px-3.5 text-xs font-medium text-pg-text hover:bg-pg-hover cursor-pointer"
             >
               <Square className="h-3.5 w-3.5" />
               <span>Stop</span>
@@ -997,7 +1006,7 @@ export const CopilotChat: React.FC<CopilotChatProps> = ({
             <button
               type="submit"
               disabled={!input.trim()}
-              className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-emerald-500 px-3.5 text-xs font-semibold text-zinc-950 hover:bg-emerald-400 disabled:opacity-50 cursor-pointer"
+              className="pg-btn-primary inline-flex h-9 items-center gap-1.5 rounded-lg px-3.5 text-xs font-medium disabled:opacity-50 cursor-pointer"
             >
               <Send className="h-3.5 w-3.5" />
               <span>Ask</span>

@@ -8,10 +8,10 @@ import {
   Plus,
   RefreshCw,
   ShieldAlert,
-  Target,
   Terminal,
 } from 'lucide-react';
 import { Badge } from '../components/Badge';
+import { PageHeader, pageButtonPrimary, pageButtonSecondary } from '../components/PageHeader';
 import {
   getSlo,
   listSloServices,
@@ -229,40 +229,33 @@ export const SloPage: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="flex items-center gap-2 text-xl font-bold tracking-tight text-pg-text">
-            <Target className="h-5 w-5 text-emerald-400" />
-            <span>SLOs, Error Budgets &amp; Burn-Rate Matrix</span>
-          </h1>
-          <p className="mt-1 text-xs text-pg-muted">
-            Google SRE multi-window burn-rate alerting, error-budget math, and release policy tiers
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={loadData}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-pg-border bg-pg-surface px-3 py-1.5 text-xs font-medium text-pg-text transition hover:border-pg-border-strong hover:bg-pg-hover"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
-            <span>Refresh</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setEditingSlo(null);
-              setWizardOpen(true);
-            }}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3.5 py-1.5 text-xs font-semibold text-zinc-950 transition hover:bg-emerald-400"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            <span>Create SLO</span>
-          </button>
-        </div>
-      </div>
+      <PageHeader
+        title="SLOs"
+        description="Track reliability targets and how fast you're burning error budget."
+        actions={
+          <>
+            <button
+              type="button"
+              onClick={loadData}
+              className={pageButtonSecondary}
+            >
+              <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
+              <span>Refresh</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setEditingSlo(null);
+                setWizardOpen(true);
+              }}
+              className={pageButtonPrimary}
+            >
+              <Plus className="h-4 w-4" />
+              <span>Create SLO</span>
+            </button>
+          </>
+        }
+      />
 
       {/* Summary Strip */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
@@ -273,9 +266,9 @@ export const SloPage: React.FC = () => {
               key={card.key}
               type="button"
               onClick={() => setStatusFilter(card.key)}
-              className={`rounded-xl border p-3.5 text-left transition ${
+              className={`rounded-xl border p-3.5 text-left transition cursor-pointer ${
                 active
-                  ? 'border-emerald-500/45 bg-pg-elevated'
+                  ? 'border-pg-accent/50 bg-pg-elevated'
                   : 'border-pg-border bg-pg-surface hover:border-pg-border-strong'
               }`}
             >
@@ -307,10 +300,10 @@ export const SloPage: React.FC = () => {
 
       {/* No-Data Onboarding Banner */}
       {hasNoDataSlos && (
-        <div className="rounded-xl border border-cyan-500/30 bg-cyan-500/5 px-4 py-3.5 text-xs">
+        <div className="rounded-xl border border-pg-border bg-pg-surface px-4 py-3.5 text-xs">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="flex items-start gap-2.5">
-              <Info className="mt-0.5 h-4 w-4 shrink-0 text-cyan-400" />
+              <Info className="mt-0.5 h-4 w-4 shrink-0 text-pg-accent" />
               <div className="space-y-1 text-pg-muted">
                 <div className="font-semibold text-pg-text">
                   {slos.length === 0
@@ -319,16 +312,16 @@ export const SloPage: React.FC = () => {
                 </div>
                 <p>
                   PulseGrid computes availability and latency SLIs from incoming OpenTelemetry spans
-                  matching each SLO&apos;s <code className="font-mono text-cyan-300">service.name</code>.
+                  matching each SLO&apos;s <code className="font-mono text-pg-text">service.name</code>.
                   Send OTLP traces to{' '}
                   <code className="font-mono text-pg-text">POST /v1/traces</code> (port{' '}
                   <code className="font-mono text-pg-text">4318</code>) or enable{' '}
-                  <strong className="text-pg-text">ShopLite / Demo Workload</strong> traffic in the
-                  control plane header to populate live SLI trends and 7-window burn rates.
+                  <strong className="text-pg-text">ShopLite / Demo Workload</strong> traffic in
+                  Settings to populate live SLI trends and 7-window burn rates.
                 </p>
               </div>
             </div>
-            <div className="flex items-center gap-2 font-mono text-[11px] text-cyan-300">
+            <div className="flex items-center gap-2 font-mono text-[11px] text-pg-muted">
               <Terminal className="h-3.5 w-3.5" />
               <span>OTLP HTTP :4318 /v1/traces</span>
             </div>
@@ -346,9 +339,9 @@ export const SloPage: React.FC = () => {
                 key={chip.key}
                 type="button"
                 onClick={() => setStatusFilter(chip.key)}
-                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition cursor-pointer ${
                   active
-                    ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-300'
+                    ? 'border-pg-accent/40 bg-pg-accent/10 text-pg-text'
                     : 'border-pg-border bg-pg-bg text-pg-muted hover:border-pg-border-strong hover:text-pg-text'
                 }`}
               >
@@ -367,7 +360,7 @@ export const SloPage: React.FC = () => {
             id="slo-service-filter"
             value={serviceFilter}
             onChange={(e) => setServiceFilter(e.target.value)}
-            className="rounded-lg border border-pg-border bg-pg-bg px-2.5 py-1.5 font-mono text-xs text-pg-text outline-none focus:border-emerald-500/60"
+            className="rounded-lg border border-pg-border bg-pg-bg px-2.5 py-1.5 font-mono text-xs text-pg-text outline-none focus:border-pg-accent/60"
           >
             <option value="all">All services ({serviceFilterOptions.length})</option>
             {serviceFilterOptions.map((svc) => (
@@ -406,7 +399,7 @@ export const SloPage: React.FC = () => {
                   setStatusFilter('all');
                   setServiceFilter('all');
                 }}
-                className="rounded-lg border border-pg-border bg-pg-bg px-3 py-1.5 text-xs font-medium text-pg-text hover:border-pg-border-strong"
+                className={pageButtonSecondary}
               >
                 Reset filters
               </button>
@@ -417,9 +410,10 @@ export const SloPage: React.FC = () => {
                 setEditingSlo(null);
                 setWizardOpen(true);
               }}
-              className="rounded-lg bg-emerald-500 px-3.5 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-emerald-400"
+              className={pageButtonPrimary}
             >
-              + Create SLO
+              <Plus className="h-4 w-4" />
+              <span>Create SLO</span>
             </button>
           </div>
         </div>
@@ -449,7 +443,7 @@ export const SloPage: React.FC = () => {
                 role="button"
                 className={`group cursor-pointer rounded-xl border p-4 space-y-4 transition outline-none ${
                   isSelected
-                    ? 'border-emerald-500/60 bg-pg-elevated'
+                    ? 'border-pg-accent/50 bg-pg-elevated'
                     : 'border-pg-border bg-pg-surface hover:border-pg-border-strong hover:bg-pg-elevated'
                 }`}
               >
@@ -457,7 +451,7 @@ export const SloPage: React.FC = () => {
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
-                      <h2 className="truncate text-sm font-semibold text-pg-text group-hover:text-emerald-300 transition">
+                      <h2 className="truncate text-sm font-semibold text-pg-text group-hover:text-pg-accent transition">
                         {slo.name}
                       </h2>
                       <Badge
@@ -480,7 +474,7 @@ export const SloPage: React.FC = () => {
                       {slo.type === 'latency' && (slo.effectiveThresholdMs || slo.thresholdMs) && (
                         <>
                           <span>·</span>
-                          <span className="text-cyan-300">
+                          <span className="text-pg-accent">
                             &lt;{slo.effectiveThresholdMs ?? slo.thresholdMs}ms
                           </span>
                         </>
@@ -507,7 +501,7 @@ export const SloPage: React.FC = () => {
                       {slo.status === 'no_data' ? '—' : `${fmt(budgetRaw, 1)}%`}
                     </span>
                   </div>
-                  <div className="h-2 w-full overflow-hidden rounded-full bg-zinc-800">
+                  <div className="h-2 w-full overflow-hidden rounded-full bg-pg-elevated">
                     <div
                       className={`h-full rounded-full transition-all ${getPolicyBarClass(
                         tier,
@@ -579,7 +573,7 @@ export const SloPage: React.FC = () => {
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-pg-border bg-pg-bg px-3 py-2 font-mono text-[11px]">
                   <span className="text-pg-muted">
                     Policy:{' '}
-                    <span className="font-semibold text-cyan-300">
+                    <span className="font-semibold text-pg-text">
                       {slo.policy?.action || slo.policyAction}
                     </span>
                   </span>

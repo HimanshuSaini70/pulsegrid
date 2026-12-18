@@ -1,241 +1,346 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { RefreshCw, Sliders } from 'lucide-react';
+import { ChevronRight, RefreshCw } from 'lucide-react';
 import { api } from '../api/client';
-import { Badge } from '../components/Badge';
 import { CodeBlock } from '../components/CodeBlock';
+import { pageButtonSecondary } from '../components/PageHeader';
 import { usePulseGrid } from '../context/PulseGridContext';
-import type { GeneratedConfigs } from '../types';
+import type { GeneratedConfigs, ModuleConfig } from '../types';
+
+/**
+ * Settings → Features.
+ *
+ * Plain-language on/off switches for each PulseGrid feature, plus (collapsed)
+ * deployment files for teams that self-host PulseGrid.
+ */
+
+interface FeatureCopy {
+  name: string;
+  description: string;
+}
+
+/** Friendly names and one-sentence descriptions, keyed by module id. */
+const FEATURE_COPY: Record<string, FeatureCopy> = {
+  metrics: {
+    name: 'Infrastructure metrics',
+    description:
+      'Collect CPU, memory, disk and network usage from your hosts, containers and Kubernetes clusters.',
+  },
+  logs: {
+    name: 'Logs',
+    description: 'Store and search your application logs, with similar messages grouped together.',
+  },
+  tracing: {
+    name: 'Traces and service map',
+    description:
+      'Follow each request across your services to see where time is spent and how services depend on each other.',
+  },
+  uptime: {
+    name: 'Uptime checks',
+    description: 'Check your websites and APIs on a schedule and warn you when they stop responding.',
+  },
+  alerts: {
+    name: 'Alerts',
+    description: 'Notify your team by Slack, email or webhook when something goes wrong.',
+  },
+  slo: {
+    name: 'SLOs',
+    description: 'Track reliability targets and see how much error budget you have left.',
+  },
+  mcp: {
+    name: 'AI agent access',
+    description:
+      'Let AI assistants such as the built-in AI Copilot, Claude or Cursor read your telemetry through MCP.',
+  },
+  ebpf: {
+    name: 'Automatic profiling',
+    description:
+      'Capture service metrics from the Linux kernel without changing your code. Requires the eBPF agent on your hosts.',
+  },
+  grafana: {
+    name: 'Grafana',
+    description: 'View your PulseGrid data in a Grafana instance you already run.',
+  },
+  clickhouse: {
+    name: 'ClickHouse storage',
+    description: 'Keep long-term telemetry in a ClickHouse database that you manage.',
+  },
+};
+
+const CORE_FEATURE_IDS = new Set(['metrics', 'logs', 'tracing', 'uptime', 'alerts', 'slo', 'mcp']);
 
 type ConfigTab = 'docker' | 'otel' | 'prometheus' | 'helm' | 'env';
 
-export const ModulesPage: React.FC = () => {
+const CONFIG_TABS: Array<{ id: ConfigTab; label: string; filename: string; language: string }> = [
+  { id: 'docker', label: 'Docker Compose', filename: 'docker-compose-run.sh', language: 'bash' },
+  { id: 'helm', label: 'Helm values', filename: 'values.yaml', language: 'yaml' },
+  { id: 'otel', label: 'OpenTelemetry Collector', filename: 'otel-collector-config.yaml', language: 'yaml' },
+  { id: 'prometheus', label: 'Prometheus', filename: 'prometheus.yml', language: 'yaml' },
+  { id: 'env', label: 'Environment file', filename: '.env', language: 'bash' },
+];
+
+function configCode(config: GeneratedConfigs, tab: ConfigTab): string {
+  switch (tab) {
+    case 'docker':
+      return config.dockerComposeCmd;
+    case 'otel':
+      return config.otelCollectorYaml;
+    case 'prometheus':
+      return config.prometheusYaml;
+    case 'helm':
+      return config.helmValuesYaml;
+    case 'env':
+      return config.envFile;
+  }
+}
+
+function featureCopy(mod: ModuleConfig): FeatureCopy {
+  return FEATURE_COPY[mod.id] ?? { name: mod.name, description: mod.description };
+}
+
+const FeatureStatus: React.FC<{ mod: ModuleConfig }> = ({ mod }) => {
+  if (!mod.enabled || mod.status === 'disabled') {
+    return (
+      <span className="inline-flex items-center gap-1.5 text-xs text-pg-subtle">
+        <span className="h-1.5 w-1.5 rounded-full bg-pg-subtle" />
+        Off
+      </span>
+    );
+  }
+  if (mod.status === 'external-ready') {
+    return (
+      <span
+        className="inline-flex items-center gap-1.5 text-xs text-amber-400"
+        title="This feature is on, but the external service it needs is not reachable yet."
+      >
+        <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
+        Waiting for connection
+      </span>
+    );
+  }
+  return (
+    <span className="inline-flex items-center gap-1.5 text-xs text-emerald-400">
+      <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+      Running
+    </span>
+  );
+};
+
+const ToggleSwitch: React.FC<{
+  checked: boolean;
+  disabled?: boolean;
+  label: string;
+  onChange: () => void;
+}> = ({ checked, disabled, label, onChange }) => (
+  <button
+    type="button"
+    role="switch"
+    aria-checked={checked}
+    aria-label={label}
+    disabled={disabled}
+    onClick={onChange}
+    className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer ${
+      checked ? 'border-transparent bg-pg-accent' : 'border-pg-border-strong bg-pg-elevated'
+    }`}
+  >
+    <span
+      className={`inline-block h-3.5 w-3.5 rounded-full shadow-sm transition-transform ${
+        checked ? 'translate-x-[18px] bg-[#ffffff]' : 'translate-x-0.5 bg-pg-subtle'
+      }`}
+    />
+  </button>
+);
+
+export interface FeatureSettingsPanelProps {
+  /** When false, switches are shown read-only (e.g. demo viewer sessions). */
+  canEdit?: boolean;
+}
+
+export const FeatureSettingsPanel: React.FC<FeatureSettingsPanelProps> = ({ canEdit = true }) => {
   const { modules, toggleModule, refreshModules } = usePulseGrid();
   const [config, setConfig] = useState<GeneratedConfigs | null>(null);
+  const [configError, setConfigError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<ConfigTab>('docker');
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
 
   const loadConfig = useCallback(async () => {
     try {
       const data = await api.getGeneratedConfig();
       setConfig(data);
-      setError(null);
+      setConfigError(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load generated configuration');
+      setConfigError(err instanceof Error ? err.message : 'Could not load deployment files');
     }
   }, []);
 
   useEffect(() => {
-    refreshModules();
-    loadConfig();
+    void refreshModules();
+    void loadConfig();
   }, [refreshModules, loadConfig]);
 
-  const handleToggle = async (id: string, current: boolean) => {
-    setBusyId(id);
+  const handleRefresh = async () => {
+    setRefreshing(true);
+    try {
+      await Promise.all([refreshModules(), loadConfig()]);
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
+  const handleToggle = async (mod: ModuleConfig) => {
+    setBusyId(mod.id);
     setError(null);
     try {
-      await toggleModule(id, !current);
+      await toggleModule(mod.id, !mod.enabled);
       await loadConfig();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to toggle module');
+      const name = featureCopy(mod).name;
+      setError(
+        err instanceof Error
+          ? `Could not turn ${mod.enabled ? 'off' : 'on'} ${name}: ${err.message}`
+          : `Could not update ${name}`
+      );
     } finally {
       setBusyId(null);
     }
   };
 
-  const getTabCode = (): { code: string; language: string; filename: string; title: string } => {
-    const enabledList =
-      config?.enabledProfiles ??
-      modules.filter((m) => m.enabled).map((m) => m.dockerProfile || m.id);
-    switch (activeTab) {
-      case 'docker':
-        return {
-          title: 'Docker Compose CLI',
-          filename: 'docker-compose-run.sh',
-          language: 'bash',
-          code:
-            config?.dockerComposeCmd ||
-            `docker compose -f deploy/docker-compose.yml ${enabledList.map((m) => `--profile ${m}`).join(' ')} up -d`,
-        };
-      case 'otel':
-        return {
-          title: 'otel-collector-config.yaml',
-          filename: 'otel-collector-config.yaml',
-          language: 'yaml',
-          code:
-            config?.otelCollectorYaml ||
-            `receivers:\n  otlp:\n    protocols:\n      http:\n        endpoint: 0.0.0.0:4318\n# Enabled profiles: ${enabledList.join(', ')}`,
-        };
-      case 'prometheus':
-        return {
-          title: 'prometheus.yml',
-          filename: 'prometheus.yml',
-          language: 'yaml',
-          code:
-            config?.prometheusYaml ||
-            `global:\n  scrape_interval: 15s\nscrape_configs:\n  - job_name: pulsegrid-control-plane\n    static_configs:\n      - targets: ['localhost:4101']`,
-        };
-      case 'helm':
-        return {
-          title: 'helm values.yaml',
-          filename: 'values.yaml',
-          language: 'yaml',
-          code:
-            config?.helmValuesYaml ||
-            `modules:\n${modules.map((m) => `  ${m.id}:\n    enabled: ${m.enabled}`).join('\n')}`,
-        };
-      case 'env':
-        return {
-          title: '.env Configuration',
-          filename: '.env',
-          language: 'bash',
-          code:
-            config?.envFile ||
-            `PULSEGRID_ENABLED_MODULES=${enabledList.join(',')}\nOTLP_PORT=4101`,
-        };
-    }
-  };
+  const coreFeatures = modules.filter((m) => CORE_FEATURE_IDS.has(m.id));
+  const addOns = modules.filter((m) => !CORE_FEATURE_IDS.has(m.id));
+  const activeTabMeta = CONFIG_TABS.find((t) => t.id === activeTab) ?? CONFIG_TABS[0];
 
-  const tabContent = getTabCode();
+  const renderGroup = (title: string, description: string, list: ModuleConfig[]) =>
+    list.length === 0 ? null : (
+      <section className="space-y-3">
+        <div>
+          <h2 className="text-sm font-semibold text-pg-text">{title}</h2>
+          <p className="text-xs text-pg-muted">{description}</p>
+        </div>
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+          {list.map((mod) => {
+            const copy = featureCopy(mod);
+            return (
+              <div
+                key={mod.id}
+                className="flex flex-col justify-between gap-3 rounded-lg border border-pg-border bg-pg-surface p-4"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <h3 className="text-sm font-medium text-pg-text">{copy.name}</h3>
+                    <p className="mt-1 text-xs leading-relaxed text-pg-muted">{copy.description}</p>
+                  </div>
+                  <ToggleSwitch
+                    checked={mod.enabled}
+                    disabled={!canEdit || busyId === mod.id}
+                    label={`${mod.enabled ? 'Turn off' : 'Turn on'} ${copy.name}`}
+                    onChange={() => void handleToggle(mod)}
+                  />
+                </div>
+                <FeatureStatus mod={mod} />
+              </div>
+            );
+          })}
+        </div>
+      </section>
+    );
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-8">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="flex items-center gap-2 text-xl font-bold tracking-tight text-white">
-            <Sliders className="h-5 w-5 text-emerald-400" />
-            <span>Plug-and-Play Modules &amp; Config Generator</span>
-          </h1>
-          <p className="mt-1 text-xs text-zinc-400">
-            Enable or disable any of the 10 observability pillars. Sidebar navigation and deployment
-            manifests update live.
-          </p>
-        </div>
+        <p className="max-w-2xl text-sm text-pg-muted">
+          Turn features on or off for your whole workspace. Turning a feature off hides its page and
+          stops collecting that kind of data.
+          {!canEdit && ' You need an Admin account to change these.'}
+        </p>
         <button
           type="button"
-          onClick={() => {
-            refreshModules();
-            loadConfig();
-          }}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-pg-surface px-3 py-1.5 text-xs font-medium text-zinc-200 hover:border-white/25"
+          onClick={() => void handleRefresh()}
+          disabled={refreshing}
+          className={`${pageButtonSecondary} cursor-pointer`}
         >
-          <RefreshCw className="h-3.5 w-3.5" />
+          <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
           <span>Refresh</span>
         </button>
       </div>
 
-      {/* 10 Module Toggle Grid */}
       {error && (
-        <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-2.5 text-xs text-red-300">
+        <div
+          role="alert"
+          className="rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-2.5 text-xs text-red-400"
+        >
           {error}
         </div>
       )}
-      <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 xl:grid-cols-3">
-        {modules.map((mod) => (
-          <div
-            key={mod.id}
-            className={`flex flex-col justify-between rounded-xl border p-4 transition ${
-              mod.enabled
-                ? 'border-emerald-500/30 bg-pg-surface'
-                : 'border-white/[0.07] bg-pg-bg opacity-80'
-            }`}
-          >
-            <div>
-              <div className="flex items-start justify-between gap-3">
-                <div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h3 className="text-sm font-semibold text-white">{mod.name}</h3>
-                    <Badge status={mod.status || (mod.enabled ? 'enabled' : 'disabled')} />
-                  </div>
-                  <div className="mt-0.5 font-mono text-[11px] text-zinc-500">
-                    id: {mod.id} · {mod.category}
-                    {mod.port ? ` · :${mod.port}` : ''}
-                  </div>
-                </div>
 
-                <button
-                  type="button"
-                  disabled={busyId === mod.id}
-                  onClick={() => handleToggle(mod.id, mod.enabled)}
-                  aria-label={`Toggle ${mod.name}`}
-                  className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border transition ${
-                    mod.enabled
-                      ? 'border-emerald-400/50 bg-emerald-500/30'
-                      : 'border-white/15 bg-zinc-800'
-                  }`}
-                >
-                  <span
-                    className={`inline-block h-4 w-4 transform rounded-full transition ${
-                      mod.enabled ? 'translate-x-5 bg-emerald-400' : 'translate-x-1 bg-zinc-400'
-                    }`}
-                  />
-                </button>
-              </div>
-              <p className="mt-2.5 text-xs leading-relaxed text-zinc-400">{mod.description}</p>
-            </div>
+      {modules.length === 0 ? (
+        <div className="rounded-lg border border-pg-border bg-pg-surface px-4 py-10 text-center text-sm text-pg-muted">
+          Loading features…
+        </div>
+      ) : (
+        <>
+          {renderGroup('Core features', 'The building blocks of monitoring in PulseGrid.', coreFeatures)}
+          {renderGroup(
+            'Add-ons',
+            'Optional features that connect to software you run yourself.',
+            addOns
+          )}
+        </>
+      )}
 
-            {mod.features && mod.features.length > 0 && (
-              <div className="mt-3 flex flex-wrap gap-1.5 border-t border-white/[0.06] pt-2.5">
-                {mod.features.map((f) => (
-                  <span
-                    key={f}
-                    className="rounded bg-white/[0.04] px-1.5 py-0.5 font-mono text-[10px] text-zinc-400"
-                  >
-                    {f}
-                  </span>
-                ))}
-              </div>
-            )}
-          </div>
-        ))}
-      </div>
-
-      {/* Live Generated Config Tabs */}
-      <div className="rounded-xl border border-white/[0.08] bg-pg-surface p-4">
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+      <details className="group rounded-lg border border-pg-border bg-pg-surface">
+        <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 select-none">
           <div>
-            <h2 className="text-sm font-semibold text-white">Live Generated Deployment Manifests</h2>
-            <p className="text-[11px] text-zinc-400">
-              Automatically synchronized with your active module selection
-              {config?.enabledProfiles && config.enabledProfiles.length > 0
-                ? ` (${config.enabledProfiles.length} active profiles)`
-                : ''}
-            </p>
+            <div className="text-sm font-medium text-pg-text">Self-hosting: deployment files</div>
+            <div className="text-xs text-pg-muted">
+              Running PulseGrid on your own servers? These files match the features turned on above.
+            </div>
           </div>
-          <div className="flex flex-wrap gap-1.5 rounded-lg border border-white/[0.08] bg-pg-bg p-1">
-            {(
-              [
-                { id: 'docker', label: 'Docker Compose CLI' },
-                { id: 'otel', label: 'otel-collector-config.yaml' },
-                { id: 'prometheus', label: 'prometheus.yml' },
-                { id: 'helm', label: 'helm values.yaml' },
-                { id: 'env', label: '.env' },
-              ] as Array<{ id: ConfigTab; label: string }>
-            ).map((t) => (
+          <ChevronRight className="h-4 w-4 shrink-0 text-pg-subtle transition-transform group-open:rotate-90" />
+        </summary>
+        <div className="space-y-3 border-t border-pg-border p-4">
+          <div
+            role="tablist"
+            aria-label="Deployment file format"
+            className="flex flex-wrap gap-1 rounded-lg border border-pg-border bg-pg-bg p-1"
+          >
+            {CONFIG_TABS.map((t) => (
               <button
                 key={t.id}
                 type="button"
+                role="tab"
+                aria-selected={activeTab === t.id}
                 onClick={() => setActiveTab(t.id)}
-                className={`rounded-md px-3 py-1.5 font-mono text-xs transition ${
+                className={`rounded-md px-3 py-1.5 text-xs font-medium transition cursor-pointer ${
                   activeTab === t.id
-                    ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
-                    : 'text-zinc-400 hover:text-zinc-200 border border-transparent'
+                    ? 'bg-pg-surface text-pg-text shadow-sm ring-1 ring-pg-border'
+                    : 'text-pg-muted hover:text-pg-text'
                 }`}
               >
                 {t.label}
               </button>
             ))}
           </div>
+          {config ? (
+            <CodeBlock
+              title={activeTabMeta.filename}
+              filename={activeTabMeta.filename}
+              language={activeTabMeta.language}
+              code={configCode(config, activeTab)}
+              downloadable
+            />
+          ) : (
+            <div className="rounded-lg border border-pg-border bg-pg-bg px-4 py-8 text-center text-xs text-pg-muted">
+              {configError ?? 'Loading deployment files…'}
+            </div>
+          )}
         </div>
-
-        <CodeBlock
-          title={tabContent.title}
-          filename={tabContent.filename}
-          language={tabContent.language}
-          code={tabContent.code}
-          downloadable
-        />
-      </div>
+      </details>
     </div>
   );
 };
+
+/** @deprecated Use Settings → Features (`/console/settings?tab=features`). */
+export const ModulesPage = FeatureSettingsPanel;
+
+export default FeatureSettingsPanel;

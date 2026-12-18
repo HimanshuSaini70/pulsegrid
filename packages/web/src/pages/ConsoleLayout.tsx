@@ -4,10 +4,9 @@ import {
   Activity,
   AlertTriangle,
   BookOpen,
-  Bot,
   Eye,
   FileText,
-  Flame,
+  FlaskConical,
   GitBranch,
   Globe,
   Home,
@@ -18,10 +17,9 @@ import {
   Plug,
   Search,
   Server,
-  Sliders,
+  Settings,
   Sparkles,
   Target,
-  Users,
   X,
 } from 'lucide-react';
 import { usePulseGrid } from '../context/PulseGridContext';
@@ -29,7 +27,8 @@ import { useAuth } from '../components/AuthGate';
 import { CommandPalette } from '../components/CommandPalette';
 import { ThemeToggle } from '../components/ThemeToggle';
 import { CopilotDrawer } from '../components/ai/CopilotDrawer';
-import type { ChaosType, ModuleId } from '../types';
+import type { ModuleId } from '../types';
+import { CHAOS_SCENARIOS, canUseDemoTools } from './SettingsPage';
 import { fmtTime } from '../utils/format';
 
 interface NavItem {
@@ -75,24 +74,13 @@ const NAV_SECTIONS: NavSection[] = [
     ],
   },
   {
-    title: 'Platform',
+    title: 'Workspace',
     items: [
       { to: '/console/ai', label: 'AI Copilot', icon: Sparkles },
-      { to: '/console/integrations', label: 'Integrations', icon: Plug },
-      { to: '/console/users', label: 'Access & SSO', icon: Users },
-      { to: '/console/modules', label: 'Modules', icon: Sliders },
-      { to: '/console/mcp', label: 'MCP Studio', icon: Bot, moduleId: 'mcp' },
+      { to: '/console/integrations', label: 'Connect Data', icon: Plug },
+      { to: '/console/settings', label: 'Settings', icon: Settings },
     ],
   },
-];
-
-const CHAOS_OPTIONS: Array<{ value: ChaosType | 'clear'; label: string }> = [
-  { value: 'clear', label: 'Healthy Baseline' },
-  { value: 'latency_spike', label: 'latency_spike (Checkout P95 +450ms)' },
-  { value: 'error_burst', label: 'error_burst (Payments 5xx Surge)' },
-  { value: 'redis_outage', label: 'redis_outage (Cache Drop)' },
-  { value: 'db_saturation', label: 'db_saturation (Postgres Pool 98%)' },
-  { value: 'pod_crashloop', label: 'pod_crashloop (K8s Inventory OOM)' },
 ];
 
 function getInitials(name?: string, email?: string): string {
@@ -119,28 +107,21 @@ function getRoleLabel(
 }
 
 export const ConsoleLayout: React.FC = () => {
-  const {
-    overview,
-    sseConnected,
-    lastTimestamp,
-    isModuleEnabled,
-    injectChaos,
-    toggleDemoWorkload,
-  } = usePulseGrid();
+  const { overview, sseConnected, lastTimestamp, isModuleEnabled, injectChaos } = usePulseGrid();
   const { user, role, isDemoViewer, logout } = useAuth();
 
   const location = useLocation();
   const navigate = useNavigate();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [cmdOpen, setCmdOpen] = useState(false);
-  const [chaosBusy, setChaosBusy] = useState(false);
-  const [demoBusy, setDemoBusy] = useState(false);
+  const [clearingChaos, setClearingChaos] = useState(false);
   const [aiDrawerOpen, setAiDrawerOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const isAiPage = location.pathname.startsWith('/console/ai');
 
   const activeChaosType = overview?.activeChaos?.type ?? 'clear';
-  const demoEnabled = overview?.demoWorkloadEnabled ?? false;
+  const activeScenario = CHAOS_SCENARIOS.find((sc) => sc.value === activeChaosType);
+  const showDemoTools = canUseDemoTools(user, role, isDemoViewer);
 
   const displayName = user?.displayName || user?.name || user?.email || 'Account';
   const roleLabel = getRoleLabel(
@@ -164,22 +145,12 @@ export const ConsoleLayout: React.FC = () => {
     navigate('/login', { replace: true });
   };
 
-  const handleChaosChange = async (e: React.ChangeEvent<HTMLSelectElement>) => {
-    const val = e.target.value as ChaosType | 'clear';
-    setChaosBusy(true);
+  const handleClearChaos = async () => {
+    setClearingChaos(true);
     try {
-      await injectChaos(val);
+      await injectChaos('clear');
     } finally {
-      setChaosBusy(false);
-    }
-  };
-
-  const handleDemoToggle = async () => {
-    setDemoBusy(true);
-    try {
-      await toggleDemoWorkload(!demoEnabled);
-    } finally {
-      setDemoBusy(false);
+      setClearingChaos(false);
     }
   };
 
@@ -229,7 +200,7 @@ export const ConsoleLayout: React.FC = () => {
           </button>
         </div>
 
-        {/* 4-Group Navigation */}
+        {/* Grouped Navigation */}
         <nav className="flex-1 space-y-4 overflow-y-auto px-3 py-3" aria-label="Console navigation">
           {NAV_SECTIONS.map((section) => (
             <div key={section.title}>
@@ -270,8 +241,11 @@ export const ConsoleLayout: React.FC = () => {
                                 <span>{item.label}</span>
                               </span>
                               {!enabled && (
-                                <span className="rounded border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-amber-400">
-                                  OFF
+                                <span
+                                  className="rounded border border-pg-border px-1.5 py-0.5 text-[10px] font-medium text-pg-subtle"
+                                  title="This feature is turned off in Settings"
+                                >
+                                  Off
                                 </span>
                               )}
                             </>
@@ -293,7 +267,7 @@ export const ConsoleLayout: React.FC = () => {
         <div className="rounded-lg border border-pg-border bg-pg-surface p-2.5">
           <div className="flex items-center justify-between gap-2">
             <Link
-              to="/console/users"
+              to="/console/settings?tab=access"
               onClick={() => setMobileOpen(false)}
               className="flex min-w-0 items-center gap-2.5 hover:opacity-90"
             >
@@ -423,65 +397,6 @@ export const ConsoleLayout: React.FC = () => {
 
           {/* Right Controls */}
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              disabled={demoBusy || isDemoViewer}
-              onClick={() => void handleDemoToggle()}
-              title={
-                isDemoViewer
-                  ? 'Sign in with an Admin account to toggle synthetic workload'
-                  : 'Toggle built-in demo workload'
-              }
-              className={`inline-flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
-                isDemoViewer ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'
-              } ${
-                demoEnabled
-                  ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-400'
-                  : 'border-pg-border bg-pg-surface text-pg-muted hover:border-pg-border-strong hover:text-pg-text'
-              }`}
-            >
-              <span
-                className={`h-1.5 w-1.5 rounded-full ${
-                  demoEnabled ? 'bg-emerald-500' : 'bg-pg-subtle'
-                }`}
-              />
-              <span className="hidden sm:inline">Demo Traffic:</span>
-              <span>{demoEnabled ? 'ON' : 'OFF'}</span>
-            </button>
-
-            <div
-              className={`flex items-center gap-1.5 rounded-lg border border-pg-border bg-pg-surface px-2.5 py-1 ${
-                isDemoViewer ? 'opacity-60' : ''
-              }`}
-              title={
-                isDemoViewer
-                  ? 'Sign in with an Admin account to inject chaos faults'
-                  : 'Inject a live chaos fault'
-              }
-            >
-              <Flame
-                className={`h-3.5 w-3.5 ${
-                  activeChaosType !== 'clear' ? 'text-red-500' : 'text-pg-subtle'
-                }`}
-              />
-              <span className="hidden text-[11px] font-medium text-pg-muted sm:inline">Chaos:</span>
-              <select
-                value={activeChaosType}
-                disabled={chaosBusy || isDemoViewer}
-                onChange={(e) => void handleChaosChange(e)}
-                aria-label="Chaos Fault Injector"
-                className={`bg-transparent font-mono text-xs text-pg-text outline-none ${
-                  isDemoViewer ? 'cursor-not-allowed' : 'cursor-pointer'
-                }`}
-              >
-                {CHAOS_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value} className="bg-pg-surface text-pg-text">
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-
             <ThemeToggle compact />
           </div>
         </header>
@@ -509,24 +424,37 @@ export const ConsoleLayout: React.FC = () => {
           </div>
         )}
 
-        {/* Active Chaos Banner */}
+        {/* Active Simulated Incident Banner */}
         {activeChaosType !== 'clear' && (
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-red-500/25 bg-red-500/10 px-4 py-2 text-xs text-pg-text sm:px-6">
-            <div className="flex items-center gap-2 font-mono">
-              <Flame className="h-3.5 w-3.5 text-red-500" />
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/25 bg-amber-500/10 px-4 py-2 text-xs text-pg-text sm:px-6">
+            <div className="flex items-center gap-2">
+              <FlaskConical className="h-3.5 w-3.5 shrink-0 text-amber-400" />
               <span>
-                Active chaos fault: <strong>{activeChaosType}</strong> — telemetry, SLO burn rates
-                &amp; Causal RCA are reacting live.
+                <strong className="font-semibold">Simulated incident running:</strong>{' '}
+                {activeScenario?.label ?? activeChaosType}
+                <span className="text-pg-muted">
+                  {' '}
+                  · Charts, alerts and SLOs are reacting to test data.
+                </span>
               </span>
             </div>
-            {!isDemoViewer && (
-              <button
-                type="button"
-                onClick={() => void injectChaos('clear')}
-                className="rounded-md border border-red-500/35 bg-red-500/15 px-2.5 py-0.5 font-mono text-[11px] font-medium text-pg-text hover:bg-red-500/25 cursor-pointer"
-              >
-                Clear Fault
-              </button>
+            {showDemoTools && (
+              <div className="flex items-center gap-2">
+                <Link
+                  to="/console/settings?tab=demo"
+                  className="rounded-md px-2 py-0.5 text-[11px] font-medium text-pg-muted hover:text-pg-text"
+                >
+                  Demo tools
+                </Link>
+                <button
+                  type="button"
+                  disabled={clearingChaos}
+                  onClick={() => void handleClearChaos()}
+                  className="rounded-md border border-pg-border-strong bg-pg-surface px-2.5 py-0.5 text-[11px] font-medium text-pg-text hover:bg-pg-hover disabled:opacity-50 cursor-pointer"
+                >
+                  {clearingChaos ? 'Stopping…' : 'Stop simulation'}
+                </button>
+              </div>
             )}
           </div>
         )}
@@ -543,7 +471,7 @@ export const ConsoleLayout: React.FC = () => {
         onOpenCopilot={() => setAiDrawerOpen(true)}
       />
 
-      {/* Floating AI SRE Copilot Drawer */}
+      {/* Floating AI Copilot Drawer */}
       {!isAiPage && (
         <>
           <button

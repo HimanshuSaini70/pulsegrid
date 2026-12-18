@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { GitBranch, RefreshCw, Search, X } from 'lucide-react';
+import { RefreshCw, Search, X } from 'lucide-react';
 import {
   CartesianGrid,
   Line,
@@ -12,6 +12,7 @@ import {
 } from 'recharts';
 import { api } from '../api/client';
 import { Badge } from '../components/Badge';
+import { PageHeader, pageButtonSecondary } from '../components/PageHeader';
 import { TraceWaterfall } from '../components/TraceWaterfall';
 import { usePulseGrid } from '../context/PulseGridContext';
 import { useChartTheme } from '../theme/useChartTheme';
@@ -133,25 +134,20 @@ export const TracesPage: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="flex items-center gap-2 text-xl font-bold tracking-tight text-pg-text">
-            <GitBranch className="h-5 w-5 text-cyan-400" />
-            <span>APM &amp; Distributed Traces</span>
-          </h1>
-          <p className="mt-1 text-xs text-pg-muted">
-            OpenTelemetry OTLP trace ingestion (<code className="text-cyan-300">POST /v1/traces</code>), RED latency curves, and span waterfall
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={loadData}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-pg-border-strong bg-pg-surface px-3 py-1.5 text-xs font-medium text-pg-text hover:border-pg-text/25 cursor-pointer"
-        >
-          <RefreshCw className="h-3.5 w-3.5" />
-          <span>Refresh</span>
-        </button>
-      </div>
+      <PageHeader
+        title="Traces"
+        description="Inspect distributed request waterfalls and pinpoint slow spans."
+        actions={
+          <button
+            type="button"
+            onClick={loadData}
+            className={pageButtonSecondary}
+          >
+            <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
+            <span>Refresh</span>
+          </button>
+        }
+      />
       {error && (
         <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-2.5 text-xs text-red-300">
           {error}
@@ -168,7 +164,7 @@ export const TracesPage: React.FC = () => {
               setService(e.target.value);
               updateParam('service', e.target.value);
             }}
-            className="rounded-lg border border-pg-border-strong bg-pg-bg px-2.5 py-1.5 font-mono text-xs text-pg-text outline-none focus:border-cyan-500/50"
+            className="rounded-lg border border-pg-border-strong bg-pg-bg px-2.5 py-1.5 font-mono text-xs text-pg-text outline-none focus:border-pg-accent/60"
           >
             <option value="">All Services</option>
             {serviceOptions.map((s) => (
@@ -188,7 +184,7 @@ export const TracesPage: React.FC = () => {
           }}
           placeholder="Pod filter..."
           aria-label="Filter traces by pod"
-          className="w-40 rounded-lg border border-pg-border-strong bg-pg-bg px-2.5 py-1.5 font-mono text-xs text-pg-text placeholder-pg-subtle outline-none focus:border-cyan-500/50"
+          className="w-40 rounded-lg border border-pg-border-strong bg-pg-bg px-2.5 py-1.5 font-mono text-xs text-pg-text placeholder-pg-subtle outline-none focus:border-pg-accent/60"
         />
 
         <input
@@ -200,7 +196,7 @@ export const TracesPage: React.FC = () => {
           }}
           placeholder="Namespace..."
           aria-label="Filter traces by namespace"
-          className="w-32 rounded-lg border border-pg-border-strong bg-pg-bg px-2.5 py-1.5 font-mono text-xs text-pg-text placeholder-pg-subtle outline-none focus:border-cyan-500/50"
+          className="w-32 rounded-lg border border-pg-border-strong bg-pg-bg px-2.5 py-1.5 font-mono text-xs text-pg-text placeholder-pg-subtle outline-none focus:border-pg-accent/60"
         />
 
         <div className="flex items-center gap-2">
@@ -211,7 +207,7 @@ export const TracesPage: React.FC = () => {
             value={minDurationMs}
             onChange={(e) => setMinDurationMs(e.target.value)}
             placeholder="Min duration (ms)"
-            className="w-36 rounded-lg border border-pg-border-strong bg-pg-bg px-2.5 py-1.5 font-mono text-xs text-pg-text placeholder-pg-subtle outline-none focus:border-cyan-500/50"
+            className="w-36 rounded-lg border border-pg-border-strong bg-pg-bg px-2.5 py-1.5 font-mono text-xs text-pg-text placeholder-pg-subtle outline-none focus:border-pg-accent/60"
           />
         </div>
 
@@ -341,10 +337,10 @@ export const TracesPage: React.FC = () => {
                     key={tr.traceId}
                     onClick={() => handleSelectTrace(tr)}
                     className={`cursor-pointer transition ${
-                      isSelected ? 'bg-cyan-500/10' : 'hover:bg-pg-hover'
+                      isSelected ? 'bg-pg-accent/10' : 'hover:bg-pg-hover'
                     }`}
                   >
-                    <td className="px-4 py-2.5 font-mono text-cyan-300">{tr.traceId}</td>
+                    <td className="px-4 py-2.5 font-mono text-pg-accent">{tr.traceId}</td>
                     <td className="px-4 py-2.5">
                       <span className="font-mono font-semibold text-pg-text">{tr.rootService}</span>
                       <span className="mx-1.5 text-pg-subtle">·</span>

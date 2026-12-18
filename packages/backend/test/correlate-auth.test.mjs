@@ -358,8 +358,14 @@ describe('Public Sanitized Showcase (GET /api/public/showcase)', () => {
       cpuAvg: 25,
       memAvg: 48,
     }));
+    // A failing external uptime probe must NOT influence the public availability figure
+    const previousMonitors = store.uptimeMonitors;
+    store.uptimeMonitors = [
+      { id: 'mon-ext', name: 'example.com', url: 'https://example.com', uptime24h: 50, status: 'down' },
+    ];
 
     const res = await fetch(`${baseUrl}/api/public/showcase`);
+    store.uptimeMonitors = previousMonitors;
     assert.equal(res.status, 200);
     const body = await res.json();
 
@@ -368,7 +374,8 @@ describe('Public Sanitized Showcase (GET /api/public/showcase)', () => {
     assert.equal(typeof body.activePods, 'number');
     assert.equal(body.avgP95Ms, 120);
     assert.equal(body.errorRatePct, 0.8);
-    assert.equal(typeof body.availabilityPct, 'number');
+    // 100 - rps-weighted error rate: (0.4*120 + 1.2*60) / 180 = 0.6667 -> 99.33
+    assert.equal(body.availabilityPct, 99.33);
     assert.equal(typeof body.openIncidents, 'number');
     assert.equal(body.series.length, 24, 'should return at most 24 recent points');
 

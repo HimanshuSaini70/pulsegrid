@@ -28,7 +28,7 @@ const MODE_LABELS: Record<AiMode, { label: string; className: string }> = {
   },
   plan: {
     label: 'Plan',
-    className: 'border-cyan-500/30 bg-cyan-500/10 text-cyan-300',
+    className: 'border-pg-accent/30 bg-pg-accent/10 text-pg-accent',
   },
   action: {
     label: 'Action',
@@ -117,19 +117,19 @@ export const AiAuditPanel: React.FC<AiAuditPanelProps> = ({
       onClick={onClose}
       role="dialog"
       aria-modal="true"
-      aria-label="AI Action Audit Log"
+      aria-label="AI Copilot activity"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-pg-border-strong bg-pg-surface shadow-2xl"
+        className="flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded-lg border border-pg-border-strong bg-pg-surface shadow-2xl"
       >
         {/* Header */}
         <div className="flex items-center justify-between border-b border-pg-border px-5 py-3.5">
           <div className="flex items-center gap-2">
-            <ClipboardList className="h-4 w-4 text-cyan-400" />
-            <h2 className="text-sm font-bold text-pg-text">AI Action Proposals &amp; Audit Log</h2>
+            <ClipboardList className="h-4 w-4 text-pg-muted" />
+            <h2 className="text-sm font-semibold text-pg-text">AI Copilot activity</h2>
             {pending.length > 0 && (
-              <span className="rounded-full border border-amber-500/35 bg-amber-500/10 px-2 py-0.5 font-mono text-[10px] font-semibold text-amber-300">
+              <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-400">
                 {pending.length} pending
               </span>
             )}
@@ -228,7 +228,7 @@ export const AiAuditPanel: React.FC<AiAuditPanelProps> = ({
                               {ts ? fmtTime(ts) : '—'}
                             </span>
                             <span
-                              className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[10px] ${modeMeta.className}`}
+                              className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] ${modeMeta.className}`}
                             >
                               <ModeIcon mode={entry.mode} />
                               <span>{modeMeta.label}</span>
@@ -241,7 +241,7 @@ export const AiAuditPanel: React.FC<AiAuditPanelProps> = ({
                           <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px]">
                             <span className="text-pg-subtle">{entry.toolName}</span>
                             {entry.scope && (
-                              <span className="rounded border border-cyan-500/30 bg-cyan-500/10 px-1.5 py-0.5 text-cyan-300">
+                              <span className="rounded border border-pg-border bg-pg-elevated px-1.5 py-0.5 text-pg-muted">
                                 {entry.scope}
                               </span>
                             )}
@@ -256,7 +256,7 @@ export const AiAuditPanel: React.FC<AiAuditPanelProps> = ({
 
                         <div className="flex items-center gap-2 shrink-0">
                           <span
-                            className={`rounded border px-1.5 py-0.5 font-mono text-[10px] font-medium ${statusMeta.className}`}
+                            className={`rounded border px-1.5 py-0.5 text-[10px] font-medium ${statusMeta.className}`}
                           >
                             {statusMeta.label}
                           </span>
@@ -264,7 +264,7 @@ export const AiAuditPanel: React.FC<AiAuditPanelProps> = ({
                             <Link
                               to={entry.resourceLink}
                               onClick={onClose}
-                              className="inline-flex items-center gap-1 rounded-md border border-emerald-500/35 bg-emerald-500/10 px-2 py-0.5 font-mono text-[10px] font-semibold text-emerald-300 hover:bg-emerald-500/20"
+                              className="inline-flex items-center gap-1 rounded-md border border-pg-accent/30 bg-pg-accent/10 px-2 py-0.5 text-[11px] font-medium text-pg-accent hover:bg-pg-accent/15"
                             >
                               <span>Open</span>
                               <ArrowUpRight className="h-3 w-3" />

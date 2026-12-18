@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   AlertCircle,
-  Building2,
   Check,
   Copy,
   Download,
@@ -24,6 +23,7 @@ import {
   UserX,
   X,
 } from 'lucide-react';
+import { pageButtonPrimary, pageButtonSecondary } from '../components/PageHeader';
 import {
   createApiKey,
   createRole,
@@ -91,9 +91,9 @@ const PLAN_LABELS: Record<OrgPlan, string> = {
 
 const PLAN_BADGE_STYLES: Record<OrgPlan, string> = {
   community: 'border-pg-border-strong bg-pg-elevated text-pg-muted',
-  starter: 'border-cyan-500/35 bg-cyan-500/10 text-cyan-300',
-  pro: 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300',
-  enterprise: 'border-violet-500/35 bg-violet-500/10 text-violet-300',
+  starter: 'border-pg-border-strong bg-pg-elevated text-pg-text',
+  pro: 'border-pg-accent/35 bg-pg-accent/10 text-pg-accent',
+  enterprise: 'border-pg-accent/35 bg-pg-accent/10 text-pg-accent',
 };
 
 function getInitials(name: string, email: string): string {
@@ -126,8 +126,9 @@ function formatProviderLabel(authProvider: string): string {
 
 function providerBadgeStyle(authProvider: string): string {
   const lower = (authProvider || 'native').toLowerCase();
-  if (lower === 'saml') return 'border-violet-500/35 bg-violet-500/10 text-violet-300';
-  if (lower === 'oauth2' || lower === 'oidc') return 'border-cyan-500/35 bg-cyan-500/10 text-cyan-300';
+  if (lower === 'saml' || lower === 'oauth2' || lower === 'oidc') {
+    return 'border-pg-accent/35 bg-pg-accent/10 text-pg-accent';
+  }
   return 'border-pg-border-strong bg-pg-elevated text-pg-muted';
 }
 
@@ -146,11 +147,18 @@ function isBuiltInRole(role: IamRole): boolean {
 
 export const UsersPage: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams();
-  const rawTab = searchParams.get('tab') as TabId | null;
+  const isEmbeddedInSettings = searchParams.get('tab') === 'access';
+  const rawTab = (searchParams.get('section') ?? searchParams.get('tab')) as TabId | null;
   const activeTab: TabId = TABS.some((t) => t.id === rawTab) ? (rawTab as TabId) : 'users';
 
   const setActiveTab = (tab: TabId) => {
-    setSearchParams({ tab }, { replace: true });
+    const next = new URLSearchParams(searchParams);
+    if (isEmbeddedInSettings) {
+      next.set('section', tab);
+    } else {
+      next.set('tab', tab);
+    }
+    setSearchParams(next, { replace: true });
   };
 
   // Data state
@@ -514,88 +522,63 @@ export const UsersPage: React.FC = () => {
 
   return (
     <div className="space-y-5">
-      {/* Page Header */}
-      <div className="rounded-2xl border border-pg-border bg-pg-surface p-5">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="space-y-1.5">
-            <div className="flex flex-wrap items-center gap-2.5">
-              <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-emerald-500/35 bg-emerald-500/10 text-emerald-400">
-                <Building2 className="h-4 w-4" />
-              </div>
-              <h1 className="text-lg font-bold tracking-tight text-pg-text">{org.name}</h1>
+      {/* Compact Workspace Summary & Actions */}
+      <div className="rounded-xl border border-pg-border bg-pg-surface px-4 py-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+            <div className="flex items-center gap-2">
+              <h2 className="text-sm font-semibold text-pg-text">{org.name}</h2>
               <span
-                className={`rounded-full border px-2.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wide ${
+                className={`rounded-full border px-2 py-0.5 text-[11px] font-medium ${
                   PLAN_BADGE_STYLES[org.plan] ?? PLAN_BADGE_STYLES.community
                 }`}
               >
-                {PLAN_LABELS[org.plan] ?? org.plan} Plan
+                {PLAN_LABELS[org.plan] ?? org.plan}
               </span>
             </div>
-            <p className="text-xs text-pg-muted">
-              Manage workspace users, fine-grained RBAC roles, OAuth 2.0 / SAML 2.0 single sign-on,
-              scoped API keys, and security audit trails.
-            </p>
+            <div className="flex flex-wrap items-center gap-3 text-xs text-pg-muted">
+              <span>
+                <strong className="font-mono text-pg-text">{users.length}</strong> users
+              </span>
+              <span>
+                <strong className="font-mono text-pg-text">{roles.length}</strong> roles
+              </span>
+              <span>
+                <strong className="font-mono text-pg-text">
+                  {ssoProviders.filter((p) => p.enabled).length}/{ssoProviders.length}
+                </strong>{' '}
+                SSO active
+              </span>
+              <span>
+                <strong className="font-mono text-pg-text">{apiKeys.length}</strong> API keys
+              </span>
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {/* SSO Enforcement Toggle */}
             <button
               type="button"
               disabled={orgBusy}
               onClick={handleToggleSsoEnforced}
-              className={`inline-flex items-center gap-2 rounded-lg border px-3 py-1.5 text-xs font-medium transition cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
                 org.ssoEnforced
-                  ? 'border-violet-500/40 bg-violet-500/15 text-violet-300'
-                  : 'border-pg-border-strong bg-pg-bg text-pg-muted hover:text-pg-text'
+                  ? 'border-pg-accent/40 bg-pg-accent/10 text-pg-text'
+                  : 'border-pg-border bg-pg-bg text-pg-muted hover:text-pg-text'
               }`}
             >
               <Lock className="h-3.5 w-3.5" />
-              <span>SSO Enforced: {org.ssoEnforced ? 'ON' : 'OFF'}</span>
+              <span>SSO enforced: {org.ssoEnforced ? 'On' : 'Off'}</span>
             </button>
 
             <button
               type="button"
               onClick={() => loadAll(true)}
               disabled={refreshing}
-              title="Refresh IAM data"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-pg-border-strong bg-pg-bg px-2.5 py-1.5 text-xs font-medium text-pg-muted hover:text-pg-text cursor-pointer"
+              title="Refresh access settings"
+              aria-label="Refresh access settings"
+              className={`${pageButtonSecondary} px-2`}
             >
-              <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
-            </button>
-          </div>
-        </div>
-
-        {/* Quick CTAs */}
-        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-pg-border pt-4">
-          <div className="flex flex-wrap items-center gap-4 text-xs text-pg-muted">
-            <span>
-              <strong className="font-mono text-pg-text">{users.length}</strong> Users
-            </span>
-            <span>
-              <strong className="font-mono text-pg-text">{roles.length}</strong> Roles
-            </span>
-            <span>
-              <strong className="font-mono text-pg-text">
-                {ssoProviders.filter((p) => p.enabled).length}/{ssoProviders.length}
-              </strong>{' '}
-              SSO Active
-            </span>
-            <span>
-              <strong className="font-mono text-pg-text">{apiKeys.length}</strong> API Keys
-            </span>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                setEditingUser(null);
-                setUserModalOpen(true);
-              }}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-zinc-950 transition hover:bg-emerald-400 cursor-pointer"
-            >
-              <UserPlus className="h-3.5 w-3.5" />
-              <span>Invite User</span>
+              <RefreshCw className={`h-4 w-4 ${refreshing ? 'animate-spin' : ''}`} />
             </button>
 
             <button
@@ -604,10 +587,10 @@ export const UsersPage: React.FC = () => {
                 setEditingRole(null);
                 setRoleModalOpen(true);
               }}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-pg-border-strong bg-pg-bg px-3 py-1.5 text-xs font-medium text-pg-text transition hover:border-emerald-500/40 cursor-pointer"
+              className={pageButtonSecondary}
             >
-              <Plus className="h-3.5 w-3.5" />
-              <span>Create Role</span>
+              <Plus className="h-4 w-4" />
+              <span>Create role</span>
             </button>
 
             <button
@@ -617,10 +600,22 @@ export const UsersPage: React.FC = () => {
                 setInitialSsoPreset(null);
                 setSsoModalOpen(true);
               }}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-pg-border-strong bg-pg-bg px-3 py-1.5 text-xs font-medium text-pg-text transition hover:border-violet-500/40 cursor-pointer"
+              className={pageButtonSecondary}
             >
-              <Plus className="h-3.5 w-3.5" />
-              <span>Add SSO Provider</span>
+              <Plus className="h-4 w-4" />
+              <span>Add SSO</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setEditingUser(null);
+                setUserModalOpen(true);
+              }}
+              className={pageButtonPrimary}
+            >
+              <UserPlus className="h-4 w-4" />
+              <span>Invite user</span>
             </button>
           </div>
         </div>
@@ -671,7 +666,7 @@ export const UsersPage: React.FC = () => {
               onClick={() => setActiveTab(tab.id)}
               className={`inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-xs font-medium transition cursor-pointer ${
                 active
-                  ? 'border-emerald-500/35 bg-emerald-500/12 text-emerald-300'
+                  ? 'border-pg-accent/40 bg-pg-accent/10 text-pg-text'
                   : 'border-transparent text-pg-muted hover:bg-pg-hover hover:text-pg-text'
               }`}
             >
@@ -701,7 +696,7 @@ export const UsersPage: React.FC = () => {
                       value={userSearch}
                       onChange={(e) => setUserSearch(e.target.value)}
                       placeholder="Search users by name, email, team..."
-                      className="w-64 rounded-lg border border-pg-border-strong bg-pg-surface py-1.5 pl-8 pr-3 text-xs text-pg-text placeholder-pg-subtle outline-none focus:border-emerald-500/60"
+                      className="w-64 rounded-lg border border-pg-border-strong bg-pg-surface py-1.5 pl-8 pr-3 text-xs text-pg-text placeholder-pg-subtle outline-none focus:border-pg-accent/60"
                     />
                   </div>
 
@@ -709,7 +704,7 @@ export const UsersPage: React.FC = () => {
                     value={userRoleFilter}
                     onChange={(e) => setUserRoleFilter(e.target.value)}
                     aria-label="Filter by role"
-                    className="rounded-lg border border-pg-border-strong bg-pg-surface px-3 py-1.5 text-xs text-pg-text outline-none focus:border-emerald-500/60"
+                    className="rounded-lg border border-pg-border-strong bg-pg-surface px-3 py-1.5 text-xs text-pg-text outline-none focus:border-pg-accent/60"
                   >
                     <option value="all">All Roles ({users.length})</option>
                     {roles.map((r) => (
@@ -749,7 +744,7 @@ export const UsersPage: React.FC = () => {
                         <tr key={user.id} className="hover:bg-pg-hover/60">
                           <td className="px-4 py-3">
                             <div className="flex items-center gap-3">
-                              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-emerald-500/30 bg-emerald-500/10 font-mono text-[11px] font-bold text-emerald-300">
+                              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-pg-accent/30 bg-pg-accent/10 font-mono text-[11px] font-bold text-pg-accent">
                                 {getInitials(user.name, user.email)}
                               </div>
                               <div className="min-w-0">
@@ -789,7 +784,7 @@ export const UsersPage: React.FC = () => {
                               disabled={busyUserId === user.id}
                               onChange={(e) => handleInlineRoleChange(user, e.target.value)}
                               aria-label={`Role for ${user.name}`}
-                              className="rounded-lg border border-pg-border-strong bg-pg-bg px-2.5 py-1 text-xs font-medium text-pg-text outline-none focus:border-emerald-500/60 cursor-pointer"
+                              className="rounded-lg border border-pg-border-strong bg-pg-bg px-2.5 py-1 text-xs font-medium text-pg-text outline-none focus:border-pg-accent/60 cursor-pointer"
                             >
                               {roles.map((r) => (
                                 <option key={r.id} value={r.id}>
@@ -873,10 +868,10 @@ export const UsersPage: React.FC = () => {
                     setEditingRole(null);
                     setRoleModalOpen(true);
                   }}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-zinc-950 transition hover:bg-emerald-400 cursor-pointer"
+                  className={pageButtonPrimary}
                 >
-                  <Plus className="h-3.5 w-3.5" />
-                  <span>Create Custom Role</span>
+                  <Plus className="h-4 w-4" />
+                  <span>Create custom role</span>
                 </button>
               </div>
 
@@ -908,8 +903,8 @@ export const UsersPage: React.FC = () => {
                               <span
                                 className={`rounded-full border px-2 py-0.5 font-mono text-[10px] font-medium ${
                                   builtIn
-                                    ? 'border-cyan-500/30 bg-cyan-500/10 text-cyan-300'
-                                    : 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                                    ? 'border-pg-border-strong bg-pg-elevated text-pg-muted'
+                                    : 'border-pg-accent/35 bg-pg-accent/10 text-pg-accent'
                                 }`}
                               >
                                 {builtIn ? 'Built-in' : 'Custom'}
@@ -998,19 +993,19 @@ export const UsersPage: React.FC = () => {
                     setInitialSsoPreset(null);
                     setSsoModalOpen(true);
                   }}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-zinc-950 transition hover:bg-emerald-400 cursor-pointer"
+                  className={pageButtonPrimary}
                 >
-                  <Plus className="h-3.5 w-3.5" />
-                  <span>Add SSO Provider</span>
+                  <Plus className="h-4 w-4" />
+                  <span>Add SSO provider</span>
                 </button>
               </div>
 
               {/* Test Redirect Preview Banner */}
               {ssoTestPreview && (
-                <div className="rounded-xl border border-cyan-500/35 bg-cyan-500/10 p-4 text-xs">
+                <div className="rounded-xl border border-pg-accent/35 bg-pg-accent/10 p-4 text-xs">
                   <div className="flex items-start justify-between gap-3">
                     <div className="space-y-1 min-w-0 flex-1">
-                      <div className="font-semibold text-cyan-300">
+                      <div className="font-semibold text-pg-text">
                         Test Redirect Preview — {ssoTestPreview.providerName}
                       </div>
                       {ssoTestPreview.note && (
@@ -1036,7 +1031,7 @@ export const UsersPage: React.FC = () => {
                           href={ssoTestPreview.url}
                           target="_blank"
                           rel="noreferrer"
-                          className="shrink-0 rounded p-1 text-cyan-300 hover:text-cyan-200"
+                          className="shrink-0 rounded p-1 text-pg-accent hover:text-pg-accent-hover"
                           title="Open in new tab"
                         >
                           <ExternalLink className="h-3.5 w-3.5" />
@@ -1079,7 +1074,7 @@ export const UsersPage: React.FC = () => {
                           setInitialSsoPreset(item.preset);
                           setSsoModalOpen(true);
                         }}
-                        className="rounded-lg border border-pg-border-strong bg-pg-bg px-3 py-1.5 text-xs font-medium text-pg-text hover:border-emerald-500/40 cursor-pointer"
+                        className="rounded-lg border border-pg-border-strong bg-pg-bg px-3 py-1.5 text-xs font-medium text-pg-text hover:border-pg-accent/40 cursor-pointer"
                       >
                         + {item.label}
                       </button>
@@ -1105,13 +1100,7 @@ export const UsersPage: React.FC = () => {
                             <div>
                               <div className="flex flex-wrap items-center gap-2">
                                 <h3 className="text-sm font-bold text-pg-text">{provider.name}</h3>
-                                <span
-                                  className={`rounded-full border px-2 py-0.5 font-mono text-[10px] font-semibold uppercase ${
-                                    isSaml
-                                      ? 'border-violet-500/35 bg-violet-500/10 text-violet-300'
-                                      : 'border-cyan-500/35 bg-cyan-500/10 text-cyan-300'
-                                  }`}
-                                >
+                                <span className="rounded-full border border-pg-border-strong bg-pg-elevated px-2 py-0.5 font-mono text-[10px] font-medium text-pg-muted">
                                   {isSaml ? 'SAML 2.0' : 'OAuth 2.0 / OIDC'}
                                 </span>
                               </div>
@@ -1156,7 +1145,7 @@ export const UsersPage: React.FC = () => {
                                   >
                                     <span>{m.group}</span>
                                     <span className="text-pg-subtle">→</span>
-                                    <span className="text-emerald-400">
+                                    <span className="text-pg-accent">
                                       {roleMap.get(m.roleId)?.name ?? m.roleId}
                                     </span>
                                   </span>
@@ -1174,7 +1163,7 @@ export const UsersPage: React.FC = () => {
                                   <a
                                     href={metadataUrl}
                                     download={`pulsegrid-saml-${provider.id}-metadata.xml`}
-                                    className="inline-flex items-center gap-1 font-medium text-emerald-400 hover:underline"
+                                    className="inline-flex items-center gap-1 font-medium text-pg-accent hover:underline"
                                   >
                                     <Download className="h-3 w-3" />
                                     <span>Download Metadata XML</span>
@@ -1249,7 +1238,7 @@ export const UsersPage: React.FC = () => {
                           <button
                             type="button"
                             onClick={() => handleTestSsoRedirect(provider)}
-                            className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/35 bg-cyan-500/10 px-2.5 py-1.5 text-xs font-medium text-cyan-300 hover:bg-cyan-500/20 cursor-pointer"
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-pg-accent/35 bg-pg-accent/10 px-2.5 py-1.5 text-xs font-medium text-pg-accent hover:bg-pg-accent/20 cursor-pointer"
                           >
                             <ExternalLink className="h-3.5 w-3.5" />
                             <span>Test Redirect</span>
@@ -1296,10 +1285,10 @@ export const UsersPage: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setApiKeyModalOpen(true)}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-zinc-950 transition hover:bg-emerald-400 cursor-pointer"
+                  className={pageButtonPrimary}
                 >
-                  <Plus className="h-3.5 w-3.5" />
-                  <span>Create API Key</span>
+                  <Plus className="h-4 w-4" />
+                  <span>Create API key</span>
                 </button>
               </div>
 
@@ -1322,7 +1311,7 @@ export const UsersPage: React.FC = () => {
                         <button
                           type="button"
                           onClick={() => copyText(newlyCreatedKey.rawKey, 'new-api-key')}
-                          className="inline-flex shrink-0 items-center gap-1 rounded-md bg-emerald-500 px-2.5 py-1 text-[11px] font-semibold text-zinc-950 hover:bg-emerald-400 cursor-pointer"
+                          className="pg-btn-primary inline-flex shrink-0 items-center gap-1 rounded-md bg-pg-accent px-2.5 py-1 text-[11px] font-medium text-[#fff] hover:bg-pg-accent-hover cursor-pointer"
                         >
                           {copiedId === 'new-api-key' ? (
                             <>
@@ -1378,7 +1367,7 @@ export const UsersPage: React.FC = () => {
                             {key.prefix}...
                           </td>
                           <td className="px-4 py-3">
-                            <span className="rounded-full border border-cyan-500/30 bg-cyan-500/10 px-2.5 py-0.5 text-[11px] font-medium text-cyan-300">
+                            <span className="rounded-full border border-pg-border-strong bg-pg-elevated px-2.5 py-0.5 text-[11px] font-medium text-pg-text">
                               {key.roleName || roleMap.get(key.roleId)?.name || key.roleId}
                             </span>
                           </td>
@@ -1419,7 +1408,7 @@ export const UsersPage: React.FC = () => {
                       value={auditSearch}
                       onChange={(e) => setAuditSearch(e.target.value)}
                       placeholder="Filter by actor, action, target..."
-                      className="w-64 rounded-lg border border-pg-border-strong bg-pg-surface py-1.5 pl-8 pr-3 text-xs text-pg-text placeholder-pg-subtle outline-none focus:border-emerald-500/60"
+                      className="w-64 rounded-lg border border-pg-border-strong bg-pg-surface py-1.5 pl-8 pr-3 text-xs text-pg-text placeholder-pg-subtle outline-none focus:border-pg-accent/60"
                     />
                   </div>
 
@@ -1427,7 +1416,7 @@ export const UsersPage: React.FC = () => {
                     value={auditStatusFilter}
                     onChange={(e) => setAuditStatusFilter(e.target.value)}
                     aria-label="Filter audit status"
-                    className="rounded-lg border border-pg-border-strong bg-pg-surface px-3 py-1.5 text-xs text-pg-text outline-none focus:border-emerald-500/60"
+                    className="rounded-lg border border-pg-border-strong bg-pg-surface px-3 py-1.5 text-xs text-pg-text outline-none focus:border-pg-accent/60"
                   >
                     <option value="all">All Statuses</option>
                     <option value="success">Success</option>

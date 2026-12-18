@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   RefreshCw,
 } from 'lucide-react';
+import { PageHeader, pageButtonPrimary, pageButtonSecondary } from '../components/PageHeader';
 import { ServiceDrawer } from '../components/ServiceDrawer';
 import {
   InteractiveTimeChart,
@@ -152,38 +153,41 @@ export const OverviewPage: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      {/* Clean Page Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-3">
-          <h1 className="text-xl font-semibold tracking-tight text-pg-text">Overview</h1>
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-pg-border bg-pg-surface px-2.5 py-0.5 text-[11px] font-medium text-pg-muted">
-            <span
-              className={`h-1.5 w-1.5 rounded-full ${
-                sseConnected ? 'bg-emerald-500' : 'bg-amber-500'
-              }`}
-            />
-            <span>{sseConnected ? 'Live' : 'Reconnecting'}</span>
-          </span>
-          <span className="font-mono text-xs text-pg-subtle tabular-nums">{windowLabel}</span>
-        </div>
-
-        <div className="flex items-center gap-2.5">
-          {error && (
-            <span className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1 text-xs text-amber-400">
-              {error}
+      <PageHeader
+        title="Overview"
+        description="A live summary of your services' traffic, latency, errors and active alerts."
+        badge={
+          <>
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-pg-border bg-pg-surface px-2.5 py-0.5 text-[11px] font-medium text-pg-muted">
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  sseConnected ? 'bg-emerald-500' : 'bg-amber-500'
+                }`}
+              />
+              <span>{sseConnected ? 'Live' : 'Reconnecting'}</span>
             </span>
-          )}
-          <button
-            type="button"
-            onClick={handleRefresh}
-            disabled={refreshing}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-pg-border bg-pg-surface px-3 py-1.5 text-xs font-medium text-pg-muted transition hover:border-pg-border-strong hover:text-pg-text disabled:opacity-50 cursor-pointer"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
-            <span>Refresh</span>
-          </button>
-        </div>
-      </div>
+            <span className="font-mono text-xs text-pg-subtle tabular-nums">{windowLabel}</span>
+          </>
+        }
+        actions={
+          <>
+            {error && (
+              <span className="rounded-md border border-amber-500/30 bg-amber-500/10 px-2.5 py-1 text-xs text-amber-400">
+                {error}
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={handleRefresh}
+              disabled={refreshing}
+              className={`${pageButtonSecondary} cursor-pointer`}
+            >
+              <RefreshCw className={`h-4 w-4 ${refreshing ? 'animate-spin' : ''}`} />
+              <span>Refresh</span>
+            </button>
+          </>
+        }
+      />
 
       {/* 4 Crisp KPI Cards */}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
@@ -287,8 +291,14 @@ export const OverviewPage: React.FC = () => {
           </div>
 
           {services.length === 0 ? (
-            <div className="px-4 py-10 text-center text-xs text-pg-subtle">
-              No active services reporting telemetry yet.
+            <div className="px-4 py-10 text-center">
+              <p className="text-sm font-medium text-pg-text">No services are sending data yet</p>
+              <p className="mt-1 text-xs text-pg-muted">
+                Connect an app or server to see its traffic, latency and errors here.
+              </p>
+              <Link to="/console/integrations" className={`${pageButtonPrimary} mt-3`}>
+                Connect data
+              </Link>
             </div>
           ) : (
             <div className="overflow-x-auto">

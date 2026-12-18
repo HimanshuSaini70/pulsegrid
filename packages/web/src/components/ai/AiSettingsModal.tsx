@@ -96,21 +96,21 @@ const MODE_OPTIONS: Array<{
   {
     id: 'readonly',
     title: 'Read-Only',
-    subtitle: 'Inspect telemetry only',
+    subtitle: 'Looks at data only',
     Icon: Lock,
-    activeClass: 'border-emerald-500/50 bg-emerald-500/15 text-emerald-300',
+    activeClass: 'border-pg-accent/30 bg-pg-accent/10 text-pg-accent',
   },
   {
     id: 'plan',
     title: 'Plan',
-    subtitle: 'Approval Required',
+    subtitle: 'You approve each change',
     Icon: Shield,
-    activeClass: 'border-cyan-500/50 bg-cyan-500/15 text-cyan-300',
+    activeClass: 'border-pg-accent/30 bg-pg-accent/10 text-pg-accent',
   },
   {
     id: 'action',
     title: 'Action',
-    subtitle: 'Scoped Auto-Execute',
+    subtitle: 'Makes allowed changes itself',
     Icon: Zap,
     activeClass: 'border-amber-500/50 bg-amber-500/15 text-amber-300',
   },
@@ -326,12 +326,12 @@ export const AiSettingsModal: React.FC<AiSettingsModalProps> = ({ open, onClose,
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-xl overflow-hidden rounded-xl border border-pg-border-strong bg-pg-surface shadow-2xl"
+        className="w-full max-w-xl overflow-hidden rounded-lg border border-pg-border-strong bg-pg-surface shadow-2xl"
       >
         <div className="flex items-center justify-between border-b border-pg-border px-5 py-4">
           <div className="flex items-center gap-2">
-            <Sparkles className="h-4 w-4 text-emerald-400" />
-            <h2 className="text-sm font-bold text-pg-text">AI SRE Copilot Settings</h2>
+            <Sparkles className="h-4 w-4 text-pg-accent" />
+            <h2 className="text-sm font-semibold text-pg-text">AI Copilot settings</h2>
           </div>
           <button
             type="button"
@@ -357,8 +357,8 @@ export const AiSettingsModal: React.FC<AiSettingsModalProps> = ({ open, onClose,
               {/* 1-Click Quick Presets */}
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between">
-                  <span className="font-medium text-pg-text">1-Click Provider Presets</span>
-                  <span className="font-mono text-[10px] text-pg-subtle">Auto-fills endpoint &amp; model</span>
+                  <span className="font-medium text-pg-text">Quick setup</span>
+                  <span className="text-[11px] text-pg-subtle">Fills in the address and model for you</span>
                 </div>
                 <div className="flex flex-wrap gap-2">
                   <button
@@ -366,7 +366,7 @@ export const AiSettingsModal: React.FC<AiSettingsModalProps> = ({ open, onClose,
                     onClick={() => applyPreset('ollama')}
                     className={`rounded-full border px-3 py-1 text-[11px] font-medium transition cursor-pointer ${
                       isOllamaPreset
-                        ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-300'
+                        ? 'border-pg-accent/30 bg-pg-accent/10 text-pg-accent'
                         : 'border-pg-border-strong bg-pg-bg text-pg-muted hover:text-pg-text'
                     }`}
                   >
@@ -377,7 +377,7 @@ export const AiSettingsModal: React.FC<AiSettingsModalProps> = ({ open, onClose,
                     onClick={() => applyPreset('gemini')}
                     className={`rounded-full border px-3 py-1 text-[11px] font-medium transition cursor-pointer ${
                       isGeminiPreset
-                        ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-300'
+                        ? 'border-pg-accent/30 bg-pg-accent/10 text-pg-accent'
                         : 'border-pg-border-strong bg-pg-bg text-pg-muted hover:text-pg-text'
                     }`}
                   >
@@ -414,7 +414,7 @@ export const AiSettingsModal: React.FC<AiSettingsModalProps> = ({ open, onClose,
                       onClick={() => handleProviderChange(opt.id)}
                       className={`rounded-lg border px-3 py-2 text-center font-medium transition cursor-pointer ${
                         provider === opt.id
-                          ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-300'
+                          ? 'border-pg-accent/30 bg-pg-accent/10 text-pg-accent'
                           : 'border-pg-border-strong bg-pg-bg text-pg-muted hover:text-pg-text'
                       }`}
                     >
@@ -438,7 +438,7 @@ export const AiSettingsModal: React.FC<AiSettingsModalProps> = ({ open, onClose,
                           ? 'http://localhost:11434'
                           : 'https://api.openai.com/v1'
                       }
-                      className="w-full rounded-lg border border-pg-border-strong bg-pg-bg px-3 py-2 font-mono text-pg-text placeholder-pg-subtle outline-none focus:border-emerald-500/50"
+                      className="w-full rounded-lg border border-pg-border-strong bg-pg-bg px-3 py-2 font-mono text-pg-text placeholder-pg-subtle outline-none focus:border-pg-accent/50"
                     />
                   </div>
 
@@ -446,14 +446,14 @@ export const AiSettingsModal: React.FC<AiSettingsModalProps> = ({ open, onClose,
                   <div className="relative">
                     <div className="mb-1 flex items-center justify-between">
                       <label className="flex items-center gap-1.5 font-medium text-pg-text">
-                        <Cpu className="h-3.5 w-3.5 text-cyan-400" />
+                        <Cpu className="h-3.5 w-3.5 text-pg-muted" />
                         <span>Model</span>
                       </label>
                       <button
                         type="button"
                         onClick={fetchModels}
                         disabled={loadingModels}
-                        className="inline-flex items-center gap-1 font-mono text-[11px] text-cyan-300 hover:underline cursor-pointer"
+                        className="inline-flex items-center gap-1 text-[11px] text-pg-accent hover:underline cursor-pointer"
                       >
                         <RefreshCw className={`h-3 w-3 ${loadingModels ? 'animate-spin' : ''}`} />
                         <span>Refresh models ({availableModels.length})</span>
@@ -469,7 +469,7 @@ export const AiSettingsModal: React.FC<AiSettingsModalProps> = ({ open, onClose,
                         setShowModelDropdown(true);
                       }}
                       placeholder="Select or type model name..."
-                      className="w-full rounded-lg border border-pg-border-strong bg-pg-bg px-3 py-2 font-mono text-pg-text placeholder-pg-subtle outline-none focus:border-emerald-500/50"
+                      className="w-full rounded-lg border border-pg-border-strong bg-pg-bg px-3 py-2 font-mono text-pg-text placeholder-pg-subtle outline-none focus:border-pg-accent/50"
                     />
                     {showModelDropdown && mergedModels.length > 0 && (
                       <div className="mt-1 max-h-40 overflow-y-auto rounded-lg border border-pg-border-strong bg-pg-bg p-1 shadow-lg">
@@ -494,12 +494,12 @@ export const AiSettingsModal: React.FC<AiSettingsModalProps> = ({ open, onClose,
                             }}
                             className={`flex w-full items-center justify-between rounded px-2.5 py-1.5 text-left font-mono text-[11px] transition cursor-pointer ${
                               model === m
-                                ? 'bg-emerald-500/15 text-emerald-300'
+                                ? 'bg-pg-accent/10 text-pg-accent'
                                 : 'text-pg-text hover:bg-pg-hover'
                             }`}
                           >
                             <span className="truncate">{m}</span>
-                            {model === m && <Check className="h-3 w-3 shrink-0 text-emerald-400" />}
+                            {model === m && <Check className="h-3 w-3 shrink-0 text-pg-accent" />}
                           </button>
                         ))}
                       </div>
@@ -541,7 +541,7 @@ export const AiSettingsModal: React.FC<AiSettingsModalProps> = ({ open, onClose,
                             : 'sk-... or Gemini API key'
                       }
                       autoComplete="off"
-                      className="w-full rounded-lg border border-pg-border-strong bg-pg-bg px-3 py-2 font-mono text-pg-text placeholder-pg-subtle outline-none focus:border-emerald-500/50"
+                      className="w-full rounded-lg border border-pg-border-strong bg-pg-bg px-3 py-2 font-mono text-pg-text placeholder-pg-subtle outline-none focus:border-pg-accent/50"
                     />
                   </div>
                 </>
@@ -600,7 +600,7 @@ export const AiSettingsModal: React.FC<AiSettingsModalProps> = ({ open, onClose,
                           checked
                             ? scope.highRisk
                               ? 'border-rose-500/40 bg-rose-500/5'
-                              : 'border-emerald-500/35 bg-emerald-500/5'
+                              : 'border-pg-accent/30 bg-pg-accent/10'
                             : 'border-pg-border bg-pg-surface hover:bg-pg-hover'
                         }`}
                       >
@@ -608,7 +608,7 @@ export const AiSettingsModal: React.FC<AiSettingsModalProps> = ({ open, onClose,
                           type="checkbox"
                           checked={checked}
                           onChange={() => toggleScope(scope.id)}
-                          className="mt-0.5 h-3.5 w-3.5 accent-emerald-500"
+                          className="mt-0.5 h-3.5 w-3.5 accent-[var(--pg-accent)]"
                         />
                         <div className="min-w-0 space-y-0.5">
                           <div className="flex flex-wrap items-center gap-1.5">
@@ -616,8 +616,8 @@ export const AiSettingsModal: React.FC<AiSettingsModalProps> = ({ open, onClose,
                               {scope.label}
                             </code>
                             {scope.highRisk && (
-                              <span className="rounded border border-rose-500/35 bg-rose-500/10 px-1 py-0.2 font-mono text-[9px] font-semibold text-rose-300">
-                                HIGH RISK
+                              <span className="rounded border border-rose-500/30 bg-rose-500/10 px-1 text-[10px] font-medium text-rose-400">
+                                High risk
                               </span>
                             )}
                           </div>
@@ -647,7 +647,7 @@ export const AiSettingsModal: React.FC<AiSettingsModalProps> = ({ open, onClose,
                       onClick={() => setMaxActionsPerTurn(n)}
                       className={`h-6 w-7 rounded-md font-mono text-[11px] font-semibold transition cursor-pointer ${
                         maxActionsPerTurn === n
-                          ? 'bg-emerald-500 text-zinc-950'
+                          ? 'pg-btn-primary'
                           : 'text-pg-muted hover:text-pg-text'
                       }`}
                     >
@@ -670,9 +670,9 @@ export const AiSettingsModal: React.FC<AiSettingsModalProps> = ({ open, onClose,
             <button
               type="submit"
               disabled={saving || loading}
-              className="rounded-lg bg-emerald-500 px-4 py-2 font-semibold text-zinc-950 hover:bg-emerald-400 disabled:opacity-50 cursor-pointer"
+              className="pg-btn-primary rounded-lg px-4 py-2 font-medium disabled:opacity-50 cursor-pointer"
             >
-              {saving ? 'Saving...' : 'Save Settings'}
+              {saving ? 'Saving…' : 'Save settings'}
             </button>
           </div>
         </form>

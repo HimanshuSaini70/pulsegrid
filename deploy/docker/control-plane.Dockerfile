@@ -24,6 +24,8 @@ COPY packages/web/package.json packages/web/package.json
 RUN npm ci --omit=dev --workspace=packages/backend --include-workspace-root=false && npm cache clean --force
 
 COPY --from=builder --chown=root:root /app/packages/backend/dist /app/packages/backend/dist
+# Vendored opentelemetry-proto definitions, loaded at startup for OTLP/HTTP protobuf ingest
+COPY --from=builder --chown=root:root /app/packages/backend/proto /app/packages/backend/proto
 COPY --from=builder --chown=root:root /app/packages/web/dist /app/packages/web/dist
 
 RUN mkdir -p /data && chown -R root:root /app && chmod -R a-w /app && chown -R node:node /data

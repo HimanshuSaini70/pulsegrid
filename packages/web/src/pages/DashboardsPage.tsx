@@ -25,6 +25,7 @@ import {
   listDashboards,
   updateDashboard,
 } from '../components/dashboards/api';
+import { PageHeader, pageButtonPrimary, pageButtonSecondary } from '../components/PageHeader';
 import { DashboardGrid } from '../components/dashboards/DashboardGrid';
 import {
   ConfirmDeleteModal,
@@ -529,49 +530,46 @@ export const DashboardsPage: React.FC = () => {
   // List View (/console/dashboards)
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-bold tracking-tight text-pg-text">Dashboards</h1>
-          <p className="text-xs text-pg-muted">
-            Prebuilt observability views and custom multi-panel metric, log, and trace boards
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={loadList}
-            disabled={listLoading}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-pg-border bg-pg-surface px-3 py-1.5 text-xs font-medium text-pg-muted hover:text-pg-text transition"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${listLoading ? 'animate-spin' : ''}`} />
-            Refresh
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setModalError(null);
-              setImportModalOpen(true);
-            }}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-pg-border bg-pg-surface px-3 py-1.5 text-xs font-medium text-pg-text hover:bg-pg-hover transition"
-          >
-            <FileUp className="h-3.5 w-3.5" />
-            Import JSON
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setModalError(null);
-              setNewModalOpen(true);
-            }}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3.5 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-emerald-400 transition"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            New Dashboard
-          </button>
-        </div>
-      </div>
+      <PageHeader
+        title="Dashboards"
+        description="Use ready-made views or build your own boards from metrics, logs and traces."
+        actions={
+          <>
+            <button
+              type="button"
+              onClick={loadList}
+              disabled={listLoading}
+              aria-label="Refresh dashboards"
+              title="Refresh"
+              className={`${pageButtonSecondary} px-2 cursor-pointer`}
+            >
+              <RefreshCw className={`h-4 w-4 ${listLoading ? 'animate-spin' : ''}`} />
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setModalError(null);
+                setImportModalOpen(true);
+              }}
+              className={`${pageButtonSecondary} cursor-pointer`}
+            >
+              <FileUp className="h-4 w-4" />
+              <span>Import JSON</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setModalError(null);
+                setNewModalOpen(true);
+              }}
+              className={`${pageButtonPrimary} cursor-pointer`}
+            >
+              <Plus className="h-4 w-4" />
+              <span>New dashboard</span>
+            </button>
+          </>
+        }
+      />
 
       {listError && (
         <div className="rounded-xl border border-rose-500/35 bg-rose-500/10 px-4 py-3 text-xs text-rose-300">

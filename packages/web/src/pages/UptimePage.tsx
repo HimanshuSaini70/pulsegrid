@@ -6,16 +6,21 @@ import {
   Play,
   Plus,
   RefreshCw,
-  Search,
   ShieldCheck,
   Trash2,
 } from 'lucide-react';
 import { api } from '../api/client';
 import { Badge } from '../components/Badge';
+import { PageHeader, pageButtonPrimary, pageButtonSecondary } from '../components/PageHeader';
 import { MonitorDetailDrawer } from '../components/uptime/MonitorDetailDrawer';
 import { UptimeMonitorModal } from '../components/uptime/UptimeMonitorModal';
 import type { UptimeCheck, UptimeMonitor, UptimeSummary } from '../types';
 import { fmt, fmtTime } from '../utils/format';
+
+const rowButton =
+  'inline-flex items-center gap-1 rounded-md border border-pg-border bg-pg-surface px-2 py-1.5 text-xs font-medium text-pg-text hover:bg-pg-hover disabled:opacity-50 cursor-pointer';
+const rowDangerButton =
+  'inline-flex items-center gap-1 rounded-md border border-pg-border bg-pg-surface px-2 py-1.5 text-xs font-medium text-pg-muted hover:border-rose-500/40 hover:bg-rose-500/10 hover:text-rose-400 disabled:opacity-50 cursor-pointer';
 
 export const UptimePage: React.FC = () => {
   const [monitors, setMonitors] = useState<UptimeMonitor[]>([]);
@@ -84,6 +89,9 @@ export const UptimePage: React.FC = () => {
 
   const handleDelete = async (mon: UptimeMonitor, e?: React.MouseEvent) => {
     e?.stopPropagation();
+    if (!window.confirm(`Delete the monitor "${mon.name}"? Its check history will be lost.`)) {
+      return;
+    }
     setPageError(null);
     try {
       await api.deleteUptimeMonitor(mon.id);
@@ -104,85 +112,98 @@ export const UptimePage: React.FC = () => {
       ? Math.round(monitors.reduce((acc, m) => acc + (m.avgLatencyMs || 0), 0) / monitors.length)
       : 0);
 
+  const openCreate = () => setModalMonitor({ open: true, monitor: null });
+
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="flex items-center gap-2 text-xl font-bold tracking-tight text-pg-text">
-            <Globe className="h-5 w-5 text-emerald-400" />
-            <span>Synthetic Uptime &amp; Blackbox Probes</span>
-          </h1>
-          <p className="mt-1 text-xs text-pg-muted">
-            Real HTTP/TLS endpoint probes with live check heartbeat history — click any monitor to
-            inspect latency trends &amp; probe logs
-          </p>
-        </div>
+      <PageHeader
+        title="Uptime"
+        description="Check your websites and APIs from the outside every minute."
+        actions={
+          <>
+            <button
+              type="button"
+              onClick={() => void loadUptime()}
+              aria-label="Refresh monitors"
+              title="Refresh"
+              className={`${pageButtonSecondary} px-2 cursor-pointer`}
+            >
+              <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
+            </button>
+            <button type="button" onClick={openCreate} className={`${pageButtonPrimary} cursor-pointer`}>
+              <Plus className="h-4 w-4" />
+              <span>Add monitor</span>
+            </button>
+          </>
+        }
+      />
 
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => void loadUptime()}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-pg-border-strong bg-pg-surface px-3 py-1.5 text-xs font-medium text-pg-text hover:bg-pg-hover cursor-pointer"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
-            <span>Refresh</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setModalMonitor({ open: true, monitor: null })}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3.5 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-emerald-400 cursor-pointer"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            <span>+ Add Monitor</span>
-          </button>
-        </div>
-      </div>
-
-      {/* Summary Tiles */}
       {pageError && (
-        <div className="rounded-xl border border-rose-500/35 bg-rose-500/10 px-4 py-2.5 text-xs text-rose-300">
+        <div className="rounded-lg border border-rose-500/35 bg-rose-500/10 px-4 py-2.5 text-sm text-rose-300">
           {pageError}
         </div>
       )}
 
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <div className="rounded-xl border border-pg-border bg-pg-surface p-3.5">
-          <div className="text-[11px] text-pg-muted">Total Monitors</div>
-          <div className="mt-1 font-mono text-2xl font-bold text-pg-text tabular-nums">
-            {summary?.total ?? monitors.length}
+      {monitors.length > 0 && (
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <div className="rounded-xl border border-pg-border bg-pg-surface px-4 py-3.5">
+            <div className="text-xs font-medium text-pg-muted">Monitors</div>
+            <div className="mt-1.5 font-mono text-2xl font-semibold tracking-tight text-pg-text tabular-nums">
+              {summary?.total ?? monitors.length}
+            </div>
+          </div>
+          <div className="rounded-xl border border-pg-border bg-pg-surface px-4 py-3.5">
+            <div className="text-xs font-medium text-pg-muted">Up</div>
+            <div className="mt-1.5 font-mono text-2xl font-semibold tracking-tight text-pg-text tabular-nums">
+              {upCount}
+            </div>
+          </div>
+          <div className="rounded-xl border border-pg-border bg-pg-surface px-4 py-3.5">
+            <div className="text-xs font-medium text-pg-muted">Down</div>
+            <div
+              className={`mt-1.5 font-mono text-2xl font-semibold tracking-tight tabular-nums ${
+                downCount > 0 ? 'text-rose-400' : 'text-pg-text'
+              }`}
+            >
+              {downCount}
+            </div>
+          </div>
+          <div className="rounded-xl border border-pg-border bg-pg-surface px-4 py-3.5">
+            <div className="text-xs font-medium text-pg-muted">Avg. response time</div>
+            <div className="mt-1.5 flex items-baseline gap-1.5">
+              <span className="font-mono text-2xl font-semibold tracking-tight text-pg-text tabular-nums">
+                {fmt(avgLatency, 0)}
+              </span>
+              <span className="font-mono text-xs text-pg-subtle">ms</span>
+            </div>
           </div>
         </div>
-        <div className="rounded-xl border border-pg-border bg-pg-surface p-3.5">
-          <div className="text-[11px] text-pg-muted">Operational (UP)</div>
-          <div className="mt-1 font-mono text-2xl font-bold text-emerald-400 tabular-nums">
-            {upCount}
-          </div>
-        </div>
-        <div className="rounded-xl border border-pg-border bg-pg-surface p-3.5">
-          <div className="text-[11px] text-pg-muted">Down / Failing</div>
-          <div
-            className={`mt-1 font-mono text-2xl font-bold tabular-nums ${
-              downCount > 0 ? 'text-rose-400' : 'text-pg-text'
-            }`}
-          >
-            {downCount}
-          </div>
-        </div>
-        <div className="rounded-xl border border-pg-border bg-pg-surface p-3.5">
-          <div className="text-[11px] text-pg-muted">Avg Response Latency</div>
-          <div className="mt-1 font-mono text-2xl font-bold text-cyan-300 tabular-nums">
-            {fmt(avgLatency, 0)} ms
-          </div>
-        </div>
-      </div>
+      )}
 
-      {/* Monitor Cards */}
       {loading && monitors.length === 0 ? (
-        <div className="py-12 text-center text-xs text-pg-subtle">
-          Loading synthetic monitors...
+        <div className="space-y-3">
+          {[1, 2, 3].map((n) => (
+            <div
+              key={n}
+              className="h-24 animate-pulse rounded-xl border border-pg-border bg-pg-surface"
+            />
+          ))}
+        </div>
+      ) : monitors.length === 0 ? (
+        <div className="rounded-xl border border-dashed border-pg-border-strong bg-pg-surface px-6 py-12 text-center">
+          <Globe className="mx-auto h-8 w-8 text-pg-subtle" />
+          <p className="mt-3 text-sm font-medium text-pg-text">No monitors yet</p>
+          <p className="mx-auto mt-1 max-w-sm text-sm text-pg-muted">
+            Add a URL and PulseGrid will check it on a schedule, alert you when it goes down and
+            warn you before its TLS certificate expires.
+          </p>
+          <button type="button" onClick={openCreate} className={`${pageButtonPrimary} mt-4 cursor-pointer`}>
+            <Plus className="h-4 w-4" />
+            <span>Add your first monitor</span>
+          </button>
         </div>
       ) : (
-        <div className="space-y-3.5">
+        <div className="space-y-3">
           {monitors.map((mon) => {
             const isPaused = mon.enabled === false;
             const bars: UptimeCheck[] = (
@@ -197,122 +218,129 @@ export const UptimePage: React.FC = () => {
                     },
                   ]
             ).slice(-90);
+            const tlsWarn =
+              mon.sslDaysRemaining !== null &&
+              mon.sslDaysRemaining !== undefined &&
+              mon.sslDaysRemaining <= 14;
 
             return (
               <div
                 key={mon.id}
                 role="button"
                 tabIndex={0}
+                aria-label={`Open details for ${mon.name}`}
                 onClick={() => setDrawerMonitor(mon)}
                 onKeyDown={(e) => {
+                  if (e.target !== e.currentTarget) return;
                   if (e.key === 'Enter' || e.key === ' ') {
                     e.preventDefault();
                     setDrawerMonitor(mon);
                   }
                 }}
-                className={`rounded-xl border bg-pg-surface p-4 transition hover:border-cyan-500/40 cursor-pointer ${
-                  isPaused ? 'border-pg-border opacity-80' : 'border-pg-border'
+                className={`rounded-xl border border-pg-border bg-pg-surface p-4 transition-colors hover:border-pg-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pg-accent cursor-pointer ${
+                  isPaused ? 'opacity-75' : ''
                 }`}
               >
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="min-w-0">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
-                      <Badge status={mon.status} pulse={mon.status === 'down' && !isPaused} />
-                      {isPaused && <Badge status="disabled" label="PAUSED" />}
+                      <Badge
+                        status={isPaused ? 'disabled' : mon.status}
+                        label={isPaused ? 'Paused' : undefined}
+                        pulse={mon.status === 'down' && !isPaused}
+                      />
                       <h3 className="text-sm font-semibold text-pg-text">{mon.name}</h3>
-                      <span className="rounded border border-pg-border bg-pg-bg px-1.5 py-0.5 font-mono text-[10px] text-pg-muted">
-                        {mon.method} · {mon.intervalSec}s
-                      </span>
-                      {mon.lastStatusCode !== undefined && (
-                        <span className="rounded border border-pg-border bg-pg-bg px-1.5 py-0.5 font-mono text-[11px] text-pg-text">
-                          HTTP {mon.lastStatusCode}
-                        </span>
-                      )}
-                      {mon.sslDaysRemaining !== null && mon.sslDaysRemaining !== undefined && (
-                        <span className="inline-flex items-center gap-1 rounded border border-emerald-500/25 bg-emerald-500/10 px-1.5 py-0.5 font-mono text-[10px] text-emerald-300">
-                          <ShieldCheck className="h-3 w-3" />
-                          TLS {mon.sslDaysRemaining}d
-                        </span>
-                      )}
-                      {mon.keyword && (
-                        <span className="inline-flex items-center gap-1 rounded border border-cyan-500/25 bg-cyan-500/10 px-1.5 py-0.5 font-mono text-[10px] text-cyan-300">
-                          <Search className="h-2.5 w-2.5" />
-                          {mon.keywordMode === 'not_contains' ? 'not_contains' : 'contains'}:{' '}
-                          {mon.keyword}
-                        </span>
-                      )}
                       {(mon.tags ?? []).map((tag) => (
                         <span
                           key={tag}
-                          className="rounded border border-pg-border bg-pg-bg px-1.5 py-0.5 font-mono text-[10px] text-pg-subtle"
+                          className="rounded bg-pg-elevated px-1.5 py-0.5 text-[10px] text-pg-muted"
                         >
-                          #{tag}
+                          {tag}
                         </span>
                       ))}
                     </div>
-                    <div className="mt-1 truncate font-mono text-xs text-pg-muted">{mon.url}</div>
+                    <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-pg-muted">
+                      <span className="truncate font-mono">{mon.url}</span>
+                      <span className="text-pg-subtle">
+                        {mon.method} every {mon.intervalSec}s
+                      </span>
+                      {mon.lastStatusCode !== undefined && (
+                        <span className="font-mono text-pg-subtle">HTTP {mon.lastStatusCode}</span>
+                      )}
+                      {mon.sslDaysRemaining !== null && mon.sslDaysRemaining !== undefined && (
+                        <span
+                          className={`inline-flex items-center gap-1 ${
+                            tlsWarn ? 'text-amber-400' : 'text-pg-subtle'
+                          }`}
+                        >
+                          <ShieldCheck className="h-3 w-3" />
+                          TLS expires in {mon.sslDaysRemaining}d
+                        </span>
+                      )}
+                      {mon.keyword && (
+                        <span className="text-pg-subtle">
+                          {mon.keywordMode === 'not_contains' ? 'must not contain' : 'must contain'}{' '}
+                          <span className="font-mono text-pg-muted">"{mon.keyword}"</span>
+                        </span>
+                      )}
+                    </div>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
-                    <div className="mr-1 text-right font-mono text-xs tabular-nums">
-                      <div className="font-semibold text-cyan-300">
+                    <div className="mr-2 text-right tabular-nums">
+                      <div className="font-mono text-sm font-medium text-pg-text">
                         {fmt(mon.avgLatencyMs, 0)} ms
                       </div>
-                      <div className="text-[10px] text-pg-subtle">
-                        24h: {fmt(mon.uptime24h, 2)}%
+                      <div className="text-[11px] text-pg-subtle">
+                        {fmt(mon.uptime24h, 2)}% up (24h)
                       </div>
                     </div>
 
+                    <button
+                      type="button"
+                      disabled={checkingId === mon.id}
+                      onClick={(e) => void handleCheckNow(mon.id, e)}
+                      className={rowButton}
+                    >
+                      <RefreshCw className={`h-3 w-3 ${checkingId === mon.id ? 'animate-spin' : ''}`} />
+                      <span>{checkingId === mon.id ? 'Checking…' : 'Check now'}</span>
+                    </button>
                     <button
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
                         setModalMonitor({ open: true, monitor: mon });
                       }}
-                      title="Edit monitor"
-                      className="inline-flex items-center gap-1 rounded-lg border border-pg-border-strong bg-pg-bg px-2.5 py-1.5 text-xs font-medium text-pg-text hover:bg-pg-hover cursor-pointer"
+                      aria-label={`Edit ${mon.name}`}
+                      title="Edit"
+                      className={rowButton}
                     >
                       <Edit3 className="h-3 w-3" />
-                      <span>Edit</span>
                     </button>
-
                     <button
                       type="button"
                       disabled={togglingId === mon.id}
                       onClick={(e) => void handleToggle(mon, e)}
-                      className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium disabled:opacity-50 cursor-pointer ${
-                        isPaused
-                          ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20'
-                          : 'border-amber-500/35 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20'
-                      }`}
+                      aria-label={`${isPaused ? 'Resume' : 'Pause'} ${mon.name}`}
+                      title={isPaused ? 'Resume' : 'Pause'}
+                      className={rowButton}
                     >
                       {isPaused ? <Play className="h-3 w-3" /> : <Pause className="h-3 w-3" />}
-                      <span>{isPaused ? 'Resume' : 'Pause'}</span>
                     </button>
-
-                    <button
-                      type="button"
-                      disabled={checkingId === mon.id}
-                      onClick={(e) => void handleCheckNow(mon.id, e)}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/35 bg-cyan-500/10 px-2.5 py-1.5 text-xs font-medium text-cyan-300 hover:bg-cyan-500/20 disabled:opacity-50 cursor-pointer"
-                    >
-                      <Play className="h-3 w-3" />
-                      <span>{checkingId === mon.id ? 'Probing...' : 'Check'}</span>
-                    </button>
-
                     <button
                       type="button"
                       onClick={(e) => void handleDelete(mon, e)}
                       aria-label={`Delete ${mon.name}`}
-                      className="rounded-lg border border-pg-border-strong p-1.5 text-pg-muted hover:border-rose-500/40 hover:bg-rose-500/10 hover:text-rose-300 cursor-pointer"
+                      title="Delete"
+                      className={rowDangerButton}
                     >
-                      <Trash2 className="h-3.5 w-3.5" />
+                      <Trash2 className="h-3 w-3" />
                     </button>
                   </div>
                 </div>
 
-                {/* Heartbeat History */}
-                <div className="mt-3.5">
+                {/* Check history */}
+                <div className="mt-3">
                   <div className="flex h-6 items-end gap-[2px]">
                     {bars.map((bar, idx) => {
                       const st = String(bar.status).toLowerCase();
@@ -331,9 +359,9 @@ export const UptimePage: React.FC = () => {
                       );
                     })}
                   </div>
-                  <div className="mt-1 flex justify-between font-mono text-[10px] text-pg-subtle">
-                    <span>{bars.length} recent probes</span>
-                    <span>Last checked: {fmtTime(mon.lastCheckedAt)}</span>
+                  <div className="mt-1 flex justify-between text-[11px] text-pg-subtle">
+                    <span>Last {bars.length} checks</span>
+                    <span>Last checked {fmtTime(mon.lastCheckedAt)}</span>
                   </div>
                 </div>
               </div>

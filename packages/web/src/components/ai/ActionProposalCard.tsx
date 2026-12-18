@@ -25,15 +25,15 @@ interface ActionProposalCardProps {
 
 const RISK_STYLES: Record<AiActionRisk, { label: string; className: string }> = {
   low: {
-    label: 'LOW',
-    className: 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300',
+    label: 'Low risk',
+    className: 'border-pg-border bg-pg-elevated text-pg-muted',
   },
   medium: {
-    label: 'MEDIUM',
+    label: 'Medium risk',
     className: 'border-amber-500/35 bg-amber-500/10 text-amber-300',
   },
   high: {
-    label: 'HIGH',
+    label: 'High risk',
     className: 'border-rose-500/40 bg-rose-500/10 text-rose-300',
   },
 };
@@ -43,7 +43,7 @@ const STATUS_META: Record<
   { label: string; className: string; Icon: React.FC<{ className?: string }> }
 > = {
   pending: {
-    label: 'Awaiting Approval',
+    label: 'Needs approval',
     className: 'border-amber-500/35 bg-amber-500/10 text-amber-300',
     Icon: Clock,
   },
@@ -139,13 +139,13 @@ export const ActionProposalCard: React.FC<ActionProposalCardProps> = ({
     action.status === 'pending'
       ? 'border-amber-500/35 bg-pg-bg'
       : action.status === 'executed'
-        ? 'border-emerald-500/30 bg-pg-bg'
+        ? 'border-pg-border bg-pg-bg'
         : action.status === 'blocked' || action.status === 'failed'
           ? 'border-rose-500/30 bg-pg-bg'
           : 'border-pg-border bg-pg-bg';
 
   return (
-    <div className={`rounded-xl border ${borderTone} ${compact ? 'p-2.5' : 'p-3'} space-y-2.5`}>
+    <div className={`rounded-lg border ${borderTone} ${compact ? 'p-2.5' : 'p-3'} space-y-2.5`}>
       {/* Header row */}
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0 space-y-0.5">
@@ -153,7 +153,7 @@ export const ActionProposalCard: React.FC<ActionProposalCardProps> = ({
             {action.status === 'blocked' ? (
               <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-rose-400" />
             ) : (
-              <Wrench className="h-3.5 w-3.5 shrink-0 text-cyan-400" />
+              <Wrench className="h-3.5 w-3.5 shrink-0 text-pg-accent" />
             )}
             <span className="truncate text-xs font-semibold text-pg-text">{heading}</span>
           </div>
@@ -164,17 +164,17 @@ export const ActionProposalCard: React.FC<ActionProposalCardProps> = ({
 
         <div className="flex flex-wrap items-center gap-1.5">
           {action.scope && (
-            <span className="rounded border border-cyan-500/30 bg-cyan-500/10 px-1.5 py-0.5 font-mono text-[10px] text-cyan-300">
+            <span className="rounded border border-pg-border bg-pg-elevated px-1.5 py-0.5 text-[10px] text-pg-muted">
               {action.scope}
             </span>
           )}
           <span
-            className={`rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold ${riskBadge.className}`}
+            className={`rounded border px-1.5 py-0.5 text-[10px] font-medium ${riskBadge.className}`}
           >
             {riskBadge.label}
           </span>
           <span
-            className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[10px] font-medium ${statusInfo.className}`}
+            className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-medium ${statusInfo.className}`}
           >
             <StatusIcon className="h-2.5 w-2.5" />
             <span>{statusInfo.label}</span>
@@ -194,7 +194,7 @@ export const ActionProposalCard: React.FC<ActionProposalCardProps> = ({
       )}
 
       {action.output && action.status === 'executed' && (
-        <div className="rounded-lg border border-emerald-500/25 bg-emerald-500/5 px-2.5 py-1.5 font-mono text-[10px] text-pg-text break-words">
+        <div className="rounded-lg border border-pg-border bg-pg-surface px-2.5 py-1.5 font-mono text-[10px] text-pg-text break-words">
           {action.output}
         </div>
       )}
@@ -208,11 +208,11 @@ export const ActionProposalCard: React.FC<ActionProposalCardProps> = ({
       {/* Collapsible JSON arguments preview */}
       {action.args !== undefined && (
         <details className="group rounded-lg border border-pg-border bg-pg-surface px-2.5 py-1.5">
-          <summary className="flex cursor-pointer list-none items-center gap-1.5 font-mono text-[10px] font-medium text-pg-muted select-none hover:text-pg-text">
+          <summary className="flex cursor-pointer list-none items-center gap-1.5 text-[11px] font-medium text-pg-muted select-none hover:text-pg-text">
             <ChevronRight className="h-3 w-3 text-pg-subtle transition group-open:rotate-90" />
-            <span>Action Arguments (JSON)</span>
+            <span>Details</span>
           </summary>
-          <pre className="mt-2 max-h-48 overflow-auto border-t border-pg-border pt-2 font-mono text-[10px] leading-relaxed text-cyan-300">
+          <pre className="mt-2 max-h-48 overflow-auto border-t border-pg-border pt-2 font-mono text-[10px] leading-relaxed text-pg-text">
             {JSON.stringify(action.args, null, 2)}
           </pre>
         </details>
@@ -225,7 +225,7 @@ export const ActionProposalCard: React.FC<ActionProposalCardProps> = ({
             type="button"
             disabled={busyAction !== null}
             onClick={() => void handleReject()}
-            className="inline-flex items-center gap-1 rounded-lg border border-pg-border-strong bg-pg-surface px-2.5 py-1.5 text-[11px] font-medium text-pg-muted transition hover:border-rose-500/40 hover:text-rose-300 disabled:opacity-50 cursor-pointer"
+            className="inline-flex items-center gap-1 rounded-lg border border-pg-border-strong bg-pg-surface px-2.5 py-1.5 text-[11px] font-medium text-pg-muted transition hover:bg-pg-hover hover:text-pg-text disabled:opacity-50 cursor-pointer"
           >
             {busyAction === 'reject' ? (
               <Loader2 className="h-3 w-3 animate-spin" />
@@ -238,14 +238,14 @@ export const ActionProposalCard: React.FC<ActionProposalCardProps> = ({
             type="button"
             disabled={busyAction !== null}
             onClick={() => void handleApprove()}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3 py-1.5 text-[11px] font-semibold text-zinc-950 transition hover:bg-emerald-400 disabled:opacity-50 cursor-pointer"
+            className="pg-btn-primary inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[11px] font-medium disabled:opacity-50 cursor-pointer"
           >
             {busyAction === 'approve' ? (
               <Loader2 className="h-3 w-3 animate-spin" />
             ) : (
               <Check className="h-3 w-3" />
             )}
-            <span>Approve &amp; Execute</span>
+            <span>Approve and run</span>
           </button>
         </div>
       )}
@@ -254,9 +254,9 @@ export const ActionProposalCard: React.FC<ActionProposalCardProps> = ({
         <div className="flex items-center justify-end pt-0.5">
           <Link
             to={action.resourceLink}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-3 py-1.5 text-[11px] font-semibold text-emerald-300 transition hover:bg-emerald-500/25"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-pg-accent/30 bg-pg-accent/10 px-3 py-1.5 text-[11px] font-medium text-pg-accent transition hover:bg-pg-accent/15"
           >
-            <span>Open Created Resource</span>
+            <span>Open it</span>
             <ArrowUpRight className="h-3.5 w-3.5" />
           </Link>
         </div>

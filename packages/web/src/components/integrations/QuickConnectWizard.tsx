@@ -1,121 +1,285 @@
 import React, { useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
+  BookOpen,
   Box,
-  Check,
   CheckCircle2,
+  Clock,
   Code2,
+  Coffee,
+  Cog,
   Container,
-  Copy,
   Cpu,
   Database,
+  FileCode2,
+  Gem,
+  Layers,
   Loader2,
-  RefreshCw,
   Server,
+  Ship,
   Terminal,
-  Zap,
+  XCircle,
 } from 'lucide-react';
 import { api } from '../../api/client';
+import { CodeBlock } from '../CodeBlock';
+import { pageButtonPrimary } from '../PageHeader';
+import type { InfraType } from '../../types';
 
-type TargetId = 'nodejs' | 'python' | 'go' | 'java' | 'kubernetes' | 'docker' | 'databases';
-type K8sProvider = 'kind' | 'gke' | 'eks' | 'aks';
+type TargetId =
+  | 'nodejs'
+  | 'python'
+  | 'java'
+  | 'go'
+  | 'dotnet'
+  | 'ruby'
+  | 'php'
+  | 'rust'
+  | 'linux'
+  | 'kubernetes'
+  | 'docker'
+  | 'postgresql'
+  | 'redis';
+
+type TargetGroup = 'Applications' | 'Infrastructure' | 'Databases';
+
+/** How "Check connection" decides whether data has arrived for a target. */
+type VerifyMode = 'service' | 'infra';
 
 interface TargetOption {
   id: TargetId;
   name: string;
   subtitle: string;
-  badge: string;
-  language: string;
+  group: TargetGroup;
+  /** Slug of the matching guide under `/docs/<slug>`. */
+  docsSlug: string;
   icon: React.ComponentType<{ className?: string }>;
+  verify: VerifyMode;
+  /** Infra resource type(s) to look for when `verify === 'infra'` (or as a fallback for databases). */
+  infraTypes?: InfraType[];
+  /** Whether the generated snippet uses a service name. */
+  usesServiceName: boolean;
+  /** When true the name may be left empty (the agent then uses its own default). */
+  serviceNameOptional?: boolean;
+  /** How the ingest-key hint should be phrased for this snippet style. */
+  authHint: 'env' | 'collector' | 'inline';
 }
 
-interface VerificationState {
-  status: 'idle' | 'checking' | 'connected' | 'error';
+interface SnippetStep {
+  title: string;
+  language: string;
+  code: string;
+}
+
+interface Snippet {
+  steps: SnippetStep[];
+  note: string;
+}
+
+const AUTH_HINTS: Record<TargetOption['authHint'], React.ReactNode> = {
+  env: (
+    <>
+      If ingest authentication is enabled on this server, also set{' '}
+      <code className="font-mono text-pg-text">OTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer pgk_…"</code>.
+    </>
+  ),
+  collector: (
+    <>
+      If ingest authentication is enabled on this server, add{' '}
+      <code className="font-mono text-pg-text">headers: {'{'} Authorization: "Bearer pgk_…" {'}'}</code> under the{' '}
+      <code className="font-mono text-pg-text">otlphttp</code> exporter.
+    </>
+  ),
+  inline: (
+    <>
+      If ingest authentication is enabled on this server, append{' '}
+      <code className="font-mono text-pg-text">--api-key pgk_…</code> to the command.
+    </>
+  ),
+};
+
+interface VerificationResult {
+  status: 'idle' | 'checking' | 'connected' | 'waiting' | 'error';
   checkedAt?: string;
-  servicesCount?: number;
-  serviceMatched?: boolean;
-  healthyPods?: number;
-  totalPods?: number;
-  latestTimestamp?: string | null;
-  latestLogService?: string | null;
-  totalLogs?: number;
+  /** Plain-language explanation of what was found. */
+  message?: string;
+  /** Names of resources/services that were seen, when relevant. */
+  seen?: string[];
   error?: string;
 }
 
 const TARGETS: TargetOption[] = [
   {
     id: 'nodejs',
-    name: 'Node.js / Express',
-    subtitle: 'Zero-code OTel auto-instrumentation',
-    badge: 'APM',
-    language: 'bash',
+    name: 'Node.js',
+    subtitle: 'Express, Fastify, Nest',
+    group: 'Applications',
+    docsSlug: 'nodejs',
     icon: Terminal,
+    verify: 'service',
+    usesServiceName: true,
+    authHint: 'env',
   },
   {
     id: 'python',
-    name: 'Python / FastAPI / Flask',
-    subtitle: 'Auto-instrument ASGI & WSGI apps',
-    badge: 'APM',
-    language: 'bash',
+    name: 'Python',
+    subtitle: 'FastAPI, Flask, Django',
+    group: 'Applications',
+    docsSlug: 'python',
     icon: Code2,
+    verify: 'service',
+    usesServiceName: true,
+    authHint: 'env',
+  },
+  {
+    id: 'java',
+    name: 'Java',
+    subtitle: 'Spring Boot, Quarkus',
+    group: 'Applications',
+    docsSlug: 'java',
+    icon: Coffee,
+    verify: 'service',
+    usesServiceName: true,
+    authHint: 'env',
   },
   {
     id: 'go',
     name: 'Go',
-    subtitle: 'OTel OTLP HTTP exporter snippet',
-    badge: 'SDK',
-    language: 'go',
+    subtitle: 'net/http, gRPC',
+    group: 'Applications',
+    docsSlug: 'go',
     icon: Cpu,
+    verify: 'service',
+    usesServiceName: true,
+    authHint: 'env',
   },
   {
-    id: 'java',
-    name: 'Java / Spring Boot',
-    subtitle: 'Single-command -javaagent attach',
-    badge: 'APM',
-    language: 'bash',
+    id: 'dotnet',
+    name: '.NET',
+    subtitle: 'ASP.NET Core',
+    group: 'Applications',
+    docsSlug: 'dotnet',
     icon: Box,
+    verify: 'service',
+    usesServiceName: true,
+    authHint: 'env',
+  },
+  {
+    id: 'ruby',
+    name: 'Ruby',
+    subtitle: 'Rails, Sinatra',
+    group: 'Applications',
+    docsSlug: 'ruby',
+    icon: Gem,
+    verify: 'service',
+    usesServiceName: true,
+    authHint: 'env',
+  },
+  {
+    id: 'php',
+    name: 'PHP',
+    subtitle: 'Laravel, Symfony, Slim',
+    group: 'Applications',
+    docsSlug: 'php',
+    icon: FileCode2,
+    verify: 'service',
+    usesServiceName: true,
+    authHint: 'env',
+  },
+  {
+    id: 'rust',
+    name: 'Rust',
+    subtitle: 'Axum, Actix, Tokio',
+    group: 'Applications',
+    docsSlug: 'rust',
+    icon: Cog,
+    verify: 'service',
+    usesServiceName: true,
+    authHint: 'env',
+  },
+  {
+    id: 'linux',
+    name: 'Linux server',
+    subtitle: 'CPU, memory, disk, logs',
+    group: 'Infrastructure',
+    docsSlug: 'linux-agent',
+    icon: Server,
+    verify: 'infra',
+    infraTypes: ['vm'],
+    usesServiceName: true,
+    serviceNameOptional: true,
+    authHint: 'inline',
   },
   {
     id: 'kubernetes',
     name: 'Kubernetes',
-    subtitle: 'kind · GKE · EKS · AKS Helm chart',
-    badge: 'Cluster',
-    language: 'bash',
-    icon: Server,
+    subtitle: 'Nodes, pods, container logs',
+    group: 'Infrastructure',
+    docsSlug: 'kubernetes',
+    icon: Ship,
+    verify: 'infra',
+    infraTypes: ['k8s'],
+    usesServiceName: false,
+    authHint: 'collector',
   },
   {
     id: 'docker',
-    name: 'Docker / Linux VM',
-    subtitle: '1-line universal collector agent',
-    badge: 'Host',
-    language: 'bash',
+    name: 'Docker',
+    subtitle: 'Container metrics and logs',
+    group: 'Infrastructure',
+    docsSlug: 'docker',
     icon: Container,
+    verify: 'infra',
+    infraTypes: ['docker'],
+    usesServiceName: false,
+    authHint: 'collector',
   },
   {
-    id: 'databases',
-    name: 'PostgreSQL & Redis',
-    subtitle: '1-line DB & cache OTel receiver',
-    badge: 'Data',
-    language: 'bash',
+    id: 'postgresql',
+    name: 'PostgreSQL',
+    subtitle: 'Connections, locks, size',
+    group: 'Databases',
+    docsSlug: 'postgresql',
     icon: Database,
+    verify: 'service',
+    infraTypes: ['database'],
+    usesServiceName: true,
+    authHint: 'collector',
+  },
+  {
+    id: 'redis',
+    name: 'Redis',
+    subtitle: 'Memory, hit ratio, clients',
+    group: 'Databases',
+    docsSlug: 'redis',
+    icon: Layers,
+    verify: 'service',
+    infraTypes: ['redis'],
+    usesServiceName: true,
+    authHint: 'collector',
   },
 ];
 
-const K8S_PROVIDERS: Array<{ id: K8sProvider; label: string }> = [
-  { id: 'kind', label: 'kind' },
-  { id: 'gke', label: 'GKE' },
-  { id: 'eks', label: 'EKS' },
-  { id: 'aks', label: 'AKS' },
-];
+const GROUPS: TargetGroup[] = ['Applications', 'Infrastructure', 'Databases'];
+
+const DEFAULT_SERVICE_NAMES: Partial<Record<TargetId, string>> = {
+  linux: '',
+  postgresql: 'postgres',
+  redis: 'redis',
+};
+
+const AGENT_INSTALL_URL =
+  'https://raw.githubusercontent.com/HimanshuSaini70/pulsegrid/main/deploy/agent/install.sh';
+
+const COLLECTOR_IMAGE = 'otel/opentelemetry-collector-contrib:0.114.0';
+
+/** Infra resources seen within this window count as "reporting now". */
+const RECENT_WINDOW_MS = 5 * 60 * 1000;
 
 function detectDefaultEndpoint(): string {
-  if (typeof window === 'undefined' || !window.location) {
+  if (typeof window === 'undefined' || !window.location?.origin) {
     return 'http://localhost:4101';
   }
-  const { protocol, hostname, port, origin } = window.location;
-  if (port === '4100') {
-    return `${protocol}//${hostname}:4101`;
-  }
-  return origin || 'http://localhost:4101';
+  return window.location.origin;
 }
 
 function sanitizeServiceName(value: string): string {
@@ -123,414 +287,765 @@ function sanitizeServiceName(value: string): string {
   return cleaned || 'my-service';
 }
 
-function buildCommand(
-  target: TargetId,
-  endpoint: string,
-  serviceName: string,
-  k8sProvider: K8sProvider
-): { code: string; helper: string } {
-  const ep = endpoint.trim().replace(/\/+$/, '') || 'http://localhost:4101';
+function normalizeEndpoint(value: string): string {
+  return value.trim().replace(/\/+$/, '') || detectDefaultEndpoint();
+}
+
+/** Standard OpenTelemetry SDK environment variables shared by every language snippet. */
+function otelEnv(svc: string, ep: string, extra: string[] = []): string {
+  return [
+    `export OTEL_SERVICE_NAME="${svc}"`,
+    `export OTEL_EXPORTER_OTLP_ENDPOINT="${ep}"`,
+    'export OTEL_EXPORTER_OTLP_PROTOCOL="http/protobuf"',
+    ...extra,
+  ].join('\n');
+}
+
+/** OTLP/HTTP exporter block for collector configs (the exporter appends /v1/<signal>). */
+function collectorExporter(ep: string): string {
+  return ['exporters:', '  otlphttp:', `    endpoint: ${ep}`].join('\n');
+}
+
+function buildSnippet(target: TargetId, endpoint: string, serviceName: string): Snippet {
+  const ep = normalizeEndpoint(endpoint);
   const svc = sanitizeServiceName(serviceName);
 
   switch (target) {
     case 'nodejs':
       return {
-        code: `OTEL_SERVICE_NAME=${svc} \\\nOTEL_EXPORTER_OTLP_ENDPOINT=${ep} \\\nnpx --yes @opentelemetry/auto-instrumentations-node node server.js`,
-        helper: 'Automatically traces Express, Fastify, HTTP, Postgres, and Redis calls with zero code edits.',
+        steps: [
+          {
+            title: 'Install the OpenTelemetry auto-instrumentation',
+            language: 'bash',
+            code: 'npm install --save @opentelemetry/api @opentelemetry/auto-instrumentations-node',
+          },
+          {
+            title: 'Start your app with tracing, metrics and logs enabled',
+            language: 'bash',
+            code: `${otelEnv(svc, ep, [
+              'export OTEL_TRACES_EXPORTER="otlp"',
+              'export OTEL_METRICS_EXPORTER="otlp"',
+              'export OTEL_LOGS_EXPORTER="otlp"',
+            ])}\nnode --require @opentelemetry/auto-instrumentations-node/register server.js`,
+          },
+        ],
+        note: 'No code changes needed. HTTP, Express, database and Redis calls are traced automatically. Replace server.js with your entry file.',
       };
     case 'python':
       return {
-        code: `pip install opentelemetry-distro opentelemetry-exporter-otlp && \\\nopentelemetry-bootstrap -a install && \\\nOTEL_SERVICE_NAME=${svc} OTEL_EXPORTER_OTLP_ENDPOINT=${ep} opentelemetry-instrument uvicorn main:app`,
-        helper: 'Works out of the box for FastAPI, Flask, Django, Requests, and SQLAlchemy.',
-      };
-    case 'go':
-      return {
-        code: `// go get go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp\nexp, _ := otlptracehttp.New(ctx, otlptracehttp.WithEndpointURL("${ep}/v1/traces"))\ntp := sdktrace.NewTracerProvider(\n    sdktrace.WithBatcher(exp),\n    sdktrace.WithResource(resource.NewWithAttributes(\n        semconv.SchemaURL, semconv.ServiceName("${svc}"),\n    )),\n)\notel.SetTracerProvider(tp)`,
-        helper: 'Drop into main() to export OTLP HTTP spans directly to your PulseGrid Control Plane.',
+        steps: [
+          {
+            title: 'Install the OpenTelemetry distro and detect your libraries',
+            language: 'bash',
+            code: 'pip install opentelemetry-distro opentelemetry-exporter-otlp\nopentelemetry-bootstrap -a install',
+          },
+          {
+            title: 'Start your app through opentelemetry-instrument',
+            language: 'bash',
+            code: `${otelEnv(svc, ep, [
+              'export OTEL_PYTHON_LOGGING_AUTO_INSTRUMENTATION_ENABLED="true"',
+            ])}\nopentelemetry-instrument uvicorn main:app --host 0.0.0.0`,
+          },
+        ],
+        note: 'Works for FastAPI, Flask, Django, requests and SQLAlchemy. Swap the uvicorn command for how you normally start the app (e.g. gunicorn or python app.py).',
       };
     case 'java':
       return {
-        code: `curl -sSfL -o opentelemetry-javaagent.jar https://github.com/open-telemetry/opentelemetry-java-instrumentation/releases/latest/download/opentelemetry-javaagent.jar && \\\nOTEL_SERVICE_NAME=${svc} OTEL_EXPORTER_OTLP_ENDPOINT=${ep} \\\njava -javaagent:opentelemetry-javaagent.jar -jar app.jar`,
-        helper: 'Zero-code JVM bytecode instrumentation for Spring Boot, Tomcat, JDBC, and Kafka.',
+        steps: [
+          {
+            title: 'Download the OpenTelemetry Java agent',
+            language: 'bash',
+            code: 'curl -fsSL -o opentelemetry-javaagent.jar \\\n  https://github.com/open-telemetry/opentelemetry-java-instrumentation/releases/latest/download/opentelemetry-javaagent.jar',
+          },
+          {
+            title: 'Start your app with the agent attached',
+            language: 'bash',
+            code: `${otelEnv(svc, ep)}\njava -javaagent:./opentelemetry-javaagent.jar -jar app.jar`,
+          },
+        ],
+        note: 'Instruments Spring Boot, Tomcat, JDBC, Kafka and more without code changes.',
       };
-    case 'kubernetes': {
-      const clusterFlag = k8sProvider === 'kind' ? '' : ` --set clusterName=${svc}`;
+    case 'go':
       return {
-        code: `helm upgrade --install pulsegrid infra/helm/pulsegrid \\\n  -n pulsegrid-system --create-namespace \\\n  -f infra/helm/pulsegrid/values-${k8sProvider}.yaml${clusterFlag}`,
-        helper: `Deploys the OTel Collector DaemonSet, pod log tailing, and read-only RBAC tuned for ${k8sProvider.toUpperCase()}.`,
+        steps: [
+          {
+            title: 'Add the OpenTelemetry SDK and OTLP/HTTP exporter',
+            language: 'bash',
+            code: 'go get go.opentelemetry.io/otel \\\n  go.opentelemetry.io/otel/sdk \\\n  go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp',
+          },
+          {
+            title: 'Register a tracer provider in main()',
+            language: 'go',
+            code: [
+              '// The exporter and resource read OTEL_* environment variables automatically.',
+              'exp, err := otlptracehttp.New(ctx)',
+              'if err != nil {',
+              '    log.Fatal(err)',
+              '}',
+              'tp := sdktrace.NewTracerProvider(sdktrace.WithBatcher(exp))',
+              'defer tp.Shutdown(ctx)',
+              'otel.SetTracerProvider(tp)',
+            ].join('\n'),
+          },
+          {
+            title: 'Run with your endpoint and service name',
+            language: 'bash',
+            code: `${otelEnv(svc, ep)}\ngo run .`,
+          },
+        ],
+        note: 'Wrap handlers with otelhttp (go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp) to trace every request.',
+      };
+    case 'dotnet':
+      return {
+        steps: [
+          {
+            title: 'Install .NET automatic instrumentation',
+            language: 'bash',
+            code: 'curl -fsSL -O https://github.com/open-telemetry/opentelemetry-dotnet-instrumentation/releases/latest/download/otel-dotnet-auto-install.sh\nsh ./otel-dotnet-auto-install.sh',
+          },
+          {
+            title: 'Enable it for your app and start it',
+            language: 'bash',
+            code: `. $HOME/.otel-dotnet-auto/instrument.sh\n${otelEnv(svc, ep)}\ndotnet MyApp.dll`,
+          },
+        ],
+        note: 'Traces ASP.NET Core, HttpClient, SQL clients and more. Replace MyApp.dll with your app.',
+      };
+    case 'ruby':
+      return {
+        steps: [
+          {
+            title: 'Add the OpenTelemetry gems',
+            language: 'bash',
+            code: 'bundle add opentelemetry-sdk opentelemetry-exporter-otlp opentelemetry-instrumentation-all',
+          },
+          {
+            title: 'Create config/initializers/opentelemetry.rb',
+            language: 'ruby',
+            code: [
+              "require 'opentelemetry/sdk'",
+              "require 'opentelemetry/exporter/otlp'",
+              "require 'opentelemetry/instrumentation/all'",
+              '',
+              'OpenTelemetry::SDK.configure do |c|',
+              '  c.use_all',
+              'end',
+            ].join('\n'),
+          },
+          {
+            title: 'Start your app',
+            language: 'bash',
+            code: `${otelEnv(svc, ep)}\nbundle exec rails server`,
+          },
+        ],
+        note: 'For non-Rails apps, require the same initializer before your app boots.',
+      };
+    case 'php':
+      return {
+        steps: [
+          {
+            title: 'Install the extension and SDK',
+            language: 'bash',
+            code: 'pecl install opentelemetry\n# then add `extension=opentelemetry.so` to your php.ini\ncomposer require open-telemetry/sdk open-telemetry/exporter-otlp php-http/guzzle7-adapter',
+          },
+          {
+            title: 'Enable auto-loading and restart PHP',
+            language: 'bash',
+            code: `export OTEL_PHP_AUTOLOAD_ENABLED="true"\nexport OTEL_TRACES_EXPORTER="otlp"\n${otelEnv(svc, ep)}\nphp -S 0.0.0.0:8080 -t public`,
+          },
+        ],
+        note: 'Add a framework package for automatic spans, e.g. open-telemetry/opentelemetry-auto-laravel. With php-fpm, set these variables in the pool config instead.',
+      };
+    case 'rust':
+      return {
+        steps: [
+          {
+            title: 'Add the crates',
+            language: 'bash',
+            code: 'cargo add opentelemetry opentelemetry_sdk opentelemetry-otlp',
+          },
+          {
+            title: 'Register a tracer provider at startup',
+            language: 'rust',
+            code: [
+              '// Reads OTEL_EXPORTER_OTLP_ENDPOINT and OTEL_SERVICE_NAME from the environment.',
+              'let exporter = opentelemetry_otlp::SpanExporter::builder()',
+              '    .with_http()',
+              '    .build()?;',
+              'let provider = opentelemetry_sdk::trace::SdkTracerProvider::builder()',
+              '    .with_batch_exporter(exporter)',
+              '    .build();',
+              'opentelemetry::global::set_tracer_provider(provider.clone());',
+            ].join('\n'),
+          },
+          {
+            title: 'Run with your endpoint and service name',
+            language: 'bash',
+            code: `${otelEnv(svc, ep)}\ncargo run --release`,
+          },
+        ],
+        note: 'Uses the opentelemetry-otlp 0.28+ API. Pair with tracing-opentelemetry to export existing tracing spans.',
+      };
+    case 'linux': {
+      const name = serviceName.trim() ? ` --service-name ${svc}` : '';
+      return {
+        steps: [
+          {
+            title: 'Run on the server you want to monitor',
+            language: 'bash',
+            code: `# Add --api-key pgk_... if ingest auth is enabled\ncurl -fsSL ${AGENT_INSTALL_URL} | sudo bash -s -- --endpoint ${ep}${name}`,
+          },
+        ],
+        note: 'Installs the PulseGrid agent as a system service. It sends CPU, memory, disk, network and system logs. The name defaults to the server hostname.',
       };
     }
+    case 'kubernetes':
+      return {
+        steps: [
+          {
+            title: 'Add the OpenTelemetry Helm repository',
+            language: 'bash',
+            code: 'helm repo add open-telemetry https://open-telemetry.github.io/opentelemetry-helm-charts\nhelm repo update',
+          },
+          {
+            title: 'Install the collector as a DaemonSet',
+            language: 'bash',
+            code: [
+              'helm upgrade --install pulsegrid-agent open-telemetry/opentelemetry-collector \\',
+              '  --namespace pulsegrid --create-namespace \\',
+              '  --set mode=daemonset \\',
+              '  --set image.repository=otel/opentelemetry-collector-contrib \\',
+              '  --set presets.kubernetesAttributes.enabled=true \\',
+              '  --set presets.kubeletMetrics.enabled=true \\',
+              '  --set presets.logsCollection.enabled=true \\',
+              `  --set config.exporters.otlphttp.endpoint=${ep} \\`,
+              "  --set 'config.service.pipelines.traces.exporters={otlphttp}' \\",
+              "  --set 'config.service.pipelines.metrics.exporters={otlphttp}' \\",
+              "  --set 'config.service.pipelines.logs.exporters={otlphttp}'",
+            ].join('\n'),
+          },
+        ],
+        note: 'Collects node and pod metrics plus container logs, and accepts OTLP from apps in the cluster on ports 4317/4318 of each node.',
+      };
     case 'docker':
       return {
-        code: `./infra/scripts/install-agent.sh --target docker --modules metrics,logs,tracing,alerts --endpoint ${ep}`,
-        helper: 'Streams host CPU/memory/disk metrics, Docker container stats, and structured logs.',
+        steps: [
+          {
+            title: 'Write the collector config',
+            language: 'bash',
+            code: [
+              "cat > pulsegrid-docker.yaml <<'EOF'",
+              'receivers:',
+              '  docker_stats:',
+              '    endpoint: unix:///var/run/docker.sock',
+              '    collection_interval: 30s',
+              '  filelog:',
+              '    include: [/var/lib/docker/containers/*/*-json.log]',
+              '    include_file_path: true',
+              '    operators:',
+              '      - type: json_parser',
+              '        timestamp:',
+              '          parse_from: attributes.time',
+              '          layout_type: gotime',
+              "          layout: '2006-01-02T15:04:05.999999999Z07:00'",
+              '      - type: move',
+              '        from: attributes.log',
+              '        to: body',
+              'processors:',
+              '  resourcedetection:',
+              '    detectors: [env, system]',
+              '  batch: {}',
+              collectorExporter(ep),
+              'service:',
+              '  pipelines:',
+              '    metrics:',
+              '      receivers: [docker_stats]',
+              '      processors: [resourcedetection, batch]',
+              '      exporters: [otlphttp]',
+              '    logs:',
+              '      receivers: [filelog]',
+              '      processors: [resourcedetection, batch]',
+              '      exporters: [otlphttp]',
+              'EOF',
+            ].join('\n'),
+          },
+          {
+            title: 'Start the collector container',
+            language: 'bash',
+            code: [
+              'docker run -d --name pulsegrid-docker-agent --restart unless-stopped --user 0 \\',
+              '  -v /var/run/docker.sock:/var/run/docker.sock:ro \\',
+              '  -v /var/lib/docker/containers:/var/lib/docker/containers:ro \\',
+              '  -v "$PWD/pulsegrid-docker.yaml:/etc/otelcol-contrib/config.yaml:ro" \\',
+              `  ${COLLECTOR_IMAGE}`,
+            ].join('\n'),
+          },
+        ],
+        note: 'Sends CPU, memory and network stats plus stdout/stderr logs for every container on this host.',
       };
-    case 'databases':
+    case 'postgresql':
       return {
-        code: `OTEL_SERVICE_NAME=${svc} OTEL_EXPORTER_OTLP_ENDPOINT=${ep} \\\nPOSTGRES_DSN="postgres://pulsegrid_ro@localhost:5432/postgres" REDIS_ADDR="localhost:6379" \\\n./infra/scripts/install-agent.sh --target databases --modules metrics,logs`,
-        helper: 'Collects PostgreSQL connections, locks, replication lag, and Redis hit-ratio metrics via OTel receivers.',
+        steps: [
+          {
+            title: 'Write the collector config',
+            language: 'bash',
+            code: [
+              "cat > pulsegrid-postgres.yaml <<'EOF'",
+              'receivers:',
+              '  postgresql:',
+              '    endpoint: localhost:5432',
+              '    username: ${env:POSTGRES_USER}',
+              '    password: ${env:POSTGRES_PASSWORD}',
+              '    databases: [postgres]',
+              '    collection_interval: 30s',
+              '    tls:',
+              '      insecure: true',
+              'processors:',
+              '  resource:',
+              '    attributes:',
+              `      - { key: service.name, value: ${svc}, action: upsert }`,
+              '  batch: {}',
+              collectorExporter(ep),
+              'service:',
+              '  pipelines:',
+              '    metrics:',
+              '      receivers: [postgresql]',
+              '      processors: [resource, batch]',
+              '      exporters: [otlphttp]',
+              'EOF',
+            ].join('\n'),
+          },
+          {
+            title: 'Start the collector next to your database',
+            language: 'bash',
+            code: [
+              'docker run -d --name pulsegrid-postgres-agent --restart unless-stopped --network host \\',
+              '  -e POSTGRES_USER=pulsegrid_monitor -e POSTGRES_PASSWORD=change-me \\',
+              '  -v "$PWD/pulsegrid-postgres.yaml:/etc/otelcol-contrib/config.yaml:ro" \\',
+              `  ${COLLECTOR_IMAGE}`,
+            ].join('\n'),
+          },
+        ],
+        note: 'Use a read-only user with the pg_monitor role. Enable TLS in the config if your database requires it.',
+      };
+    case 'redis':
+      return {
+        steps: [
+          {
+            title: 'Write the collector config',
+            language: 'bash',
+            code: [
+              "cat > pulsegrid-redis.yaml <<'EOF'",
+              'receivers:',
+              '  redis:',
+              '    endpoint: localhost:6379',
+              '    password: ${env:REDIS_PASSWORD}',
+              '    collection_interval: 30s',
+              'processors:',
+              '  resource:',
+              '    attributes:',
+              `      - { key: service.name, value: ${svc}, action: upsert }`,
+              '  batch: {}',
+              collectorExporter(ep),
+              'service:',
+              '  pipelines:',
+              '    metrics:',
+              '      receivers: [redis]',
+              '      processors: [resource, batch]',
+              '      exporters: [otlphttp]',
+              'EOF',
+            ].join('\n'),
+          },
+          {
+            title: 'Start the collector next to Redis',
+            language: 'bash',
+            code: [
+              'docker run -d --name pulsegrid-redis-agent --restart unless-stopped --network host \\',
+              '  -e REDIS_PASSWORD= \\',
+              '  -v "$PWD/pulsegrid-redis.yaml:/etc/otelcol-contrib/config.yaml:ro" \\',
+              `  ${COLLECTOR_IMAGE}`,
+            ].join('\n'),
+          },
+        ],
+        note: 'Leave REDIS_PASSWORD empty if your Redis has no password.',
       };
   }
 }
 
-function formatTimestamp(iso?: string | null): string {
-  if (!iso) return 'Awaiting first event';
+function formatClock(iso?: string): string {
+  if (!iso) return '';
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
   return d.toLocaleTimeString([], { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
 }
 
+function isRecent(iso: string | undefined, now: number): boolean {
+  if (!iso) return false;
+  const ts = new Date(iso).getTime();
+  return Number.isFinite(ts) && now - ts <= RECENT_WINDOW_MS;
+}
+
+const StepHeading: React.FC<{ n: number; title: string; children?: React.ReactNode }> = ({
+  n,
+  title,
+  children,
+}) => (
+  <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+    <div className="flex items-center gap-2.5">
+      <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-pg-accent/10 font-mono text-xs font-semibold text-pg-accent">
+        {n}
+      </span>
+      <h2 className="text-sm font-semibold text-pg-text">{title}</h2>
+    </div>
+    {children}
+  </div>
+);
+
 export const QuickConnectWizard: React.FC = () => {
   const defaultEndpoint = useMemo(() => detectDefaultEndpoint(), []);
   const [selectedTarget, setSelectedTarget] = useState<TargetId>('nodejs');
-  const [k8sProvider, setK8sProvider] = useState<K8sProvider>('kind');
   const [serviceName, setServiceName] = useState('my-service');
+  const [serviceNameEdited, setServiceNameEdited] = useState(false);
   const [endpoint, setEndpoint] = useState(defaultEndpoint);
-  const [copied, setCopied] = useState(false);
-  const [verify, setVerify] = useState<VerificationState>({ status: 'idle' });
+  const [verify, setVerify] = useState<VerificationResult>({ status: 'idle' });
 
   const activeTarget = useMemo(
     () => TARGETS.find((t) => t.id === selectedTarget) ?? TARGETS[0],
     [selectedTarget]
   );
 
-  const { code, helper } = useMemo(
-    () => buildCommand(selectedTarget, endpoint, serviceName, k8sProvider),
-    [selectedTarget, endpoint, serviceName, k8sProvider]
+  const snippet = useMemo(
+    () => buildSnippet(selectedTarget, endpoint, serviceName),
+    [selectedTarget, endpoint, serviceName]
   );
 
-  const handleCopy = async () => {
-    try {
-      await navigator.clipboard.writeText(code);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1800);
-    } catch {
-      const textarea = document.createElement('textarea');
-      textarea.value = code;
-      document.body.appendChild(textarea);
-      textarea.select();
-      document.execCommand('copy');
-      document.body.removeChild(textarea);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1800);
+  const selectTarget = (id: TargetId) => {
+    setSelectedTarget(id);
+    setVerify({ status: 'idle' });
+    // Suggest a sensible default name per target unless the user already typed their own.
+    if (!serviceNameEdited) {
+      setServiceName(DEFAULT_SERVICE_NAMES[id] ?? 'my-service');
     }
+  };
+
+  const verifyServiceTarget = async (target: TargetOption, svc: string): Promise<VerificationResult> => {
+    const svcLower = svc.toLowerCase();
+    const [overviewRes, tracesRes, logsRes, infraRes] = await Promise.allSettled([
+      api.getOverview(),
+      api.getTraces({ service: svc, limit: 5 }),
+      api.getLogs({ service: svc, limit: 5 }),
+      target.infraTypes?.length ? api.getInfra(target.infraTypes[0]) : Promise.resolve(null),
+    ]);
+    if (overviewRes.status === 'rejected') throw overviewRes.reason;
+
+    const services = overviewRes.value.services ?? [];
+    const inServices = services.some((s) => s.name.toLowerCase() === svcLower);
+    const traceCount =
+      tracesRes.status === 'fulfilled'
+        ? tracesRes.value.filter((t) => t.services.some((s) => s.toLowerCase() === svcLower) || t.rootService.toLowerCase() === svcLower).length
+        : 0;
+    const logCount =
+      logsRes.status === 'fulfilled'
+        ? (logsRes.value.logs ?? []).filter((l) => l.service.toLowerCase() === svcLower).length
+        : 0;
+    const infraMatch =
+      infraRes.status === 'fulfilled' && infraRes.value
+        ? infraRes.value.resources.some(
+            (r) =>
+              r.name.toLowerCase().includes(svcLower) ||
+              Object.values(r.labels ?? {}).some((v) => String(v).toLowerCase() === svcLower)
+          )
+        : false;
+
+    const checkedAt = new Date().toISOString();
+    if (inServices || traceCount > 0 || logCount > 0 || infraMatch) {
+      const parts: string[] = [];
+      if (traceCount > 0) parts.push(`${traceCount} recent trace${traceCount === 1 ? '' : 's'}`);
+      if (logCount > 0) parts.push(`${logCount} recent log${logCount === 1 ? '' : 's'}`);
+      if (parts.length === 0) parts.push('metrics');
+      return {
+        status: 'connected',
+        checkedAt,
+        message: `Receiving data from "${svc}" (${parts.join(', ')}).`,
+      };
+    }
+    return {
+      status: 'waiting',
+      checkedAt,
+      message: `No data from "${svc}" yet. Make sure it is running and has handled at least one request, then check again. New services usually appear within a minute.`,
+      seen: services.map((s) => s.name).slice(0, 8),
+    };
+  };
+
+  const verifyInfraTarget = async (target: TargetOption): Promise<VerificationResult> => {
+    const type = target.infraTypes?.[0] ?? 'vm';
+    const infra = await api.getInfra(type);
+    const now = Date.now();
+    const recent = infra.resources
+      .filter((r) => isRecent(r.lastSeen, now))
+      .sort((a, b) => new Date(b.lastSeen).getTime() - new Date(a.lastSeen).getTime());
+    const checkedAt = new Date().toISOString();
+    if (recent.length > 0) {
+      return {
+        status: 'connected',
+        checkedAt,
+        message: `${recent.length} ${target.name.toLowerCase()} resource${recent.length === 1 ? '' : 's'} reported in the last 5 minutes. Check that yours is in the list.`,
+        seen: recent.map((r) => r.name).slice(0, 8),
+      };
+    }
+    return {
+      status: 'waiting',
+      checkedAt,
+      message: `Nothing has reported from ${target.name} yet. Give the agent a minute after it starts, then check again.`,
+    };
   };
 
   const handleVerify = async () => {
     setVerify({ status: 'checking' });
     try {
-      const [overview, logsRes] = await Promise.all([
-        api.getOverview(),
-        api.getLogs({ limit: 5 }),
-      ]);
-      const services = overview.services ?? [];
-      const targetSvc = sanitizeServiceName(serviceName).toLowerCase();
-      const serviceMatched = services.some((s) => s.name.toLowerCase() === targetSvc);
-      const latestLog = logsRes.logs?.[0] ?? null;
-      const latestSeriesPoint =
-        overview.latencySeries && overview.latencySeries.length > 0
-          ? overview.latencySeries[overview.latencySeries.length - 1]
-          : null;
-      const fallbackTs = latestSeriesPoint?.ts
-        ? new Date(latestSeriesPoint.ts).toISOString()
-        : null;
-
-      setVerify({
-        status: 'connected',
-        checkedAt: new Date().toISOString(),
-        servicesCount: services.length,
-        serviceMatched,
-        healthyPods: overview.kpis?.healthyPods ?? 0,
-        totalPods: overview.kpis?.totalPods ?? 0,
-        latestTimestamp: latestLog?.timestamp ?? fallbackTs,
-        latestLogService: latestLog?.service ?? null,
-        totalLogs: logsRes.total ?? logsRes.logs?.length ?? 0,
-      });
+      const result =
+        activeTarget.verify === 'infra'
+          ? await verifyInfraTarget(activeTarget)
+          : await verifyServiceTarget(activeTarget, sanitizeServiceName(serviceName));
+      setVerify(result);
     } catch (err) {
       setVerify({
         status: 'error',
-        error: err instanceof Error ? err.message : 'Unable to reach PulseGrid telemetry API',
+        error: err instanceof Error ? err.message : 'Unable to reach the PulseGrid API',
       });
     }
   };
 
   return (
-    <section
-      data-testid="quick-connect-wizard"
-      className="rounded-2xl border border-pg-border-strong bg-pg-surface p-5 shadow-sm sm:p-6"
-    >
-      {/* Top Banner */}
-      <div className="flex flex-col gap-3 border-b border-pg-border pb-4 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <div className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-emerald-400">
-            <Zap className="h-3 w-3" />
-            <span>Zero-Friction 1-Command Onboarding</span>
-          </div>
-          <h2 className="mt-2 text-lg font-bold tracking-tight text-pg-text">
-            Connect Any App, Cluster, or Database in 30 Seconds
-          </h2>
-          <p className="mt-0.5 text-xs text-pg-muted">
-            Pick your stack, copy the pre-configured command with your live endpoint, and verify incoming telemetry in one click.
-          </p>
+    <div data-testid="quick-connect-wizard" className="space-y-4">
+      {/* Step 1 */}
+      <section className="rounded-xl border border-pg-border bg-pg-surface p-5">
+        <StepHeading n={1} title="Choose what to connect" />
+        <div className="space-y-4">
+          {GROUPS.map((group) => (
+            <div key={group}>
+              <h3 className="mb-2 text-xs font-medium text-pg-muted">{group}</h3>
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+                {TARGETS.filter((t) => t.group === group).map((target) => {
+                  const Icon = target.icon;
+                  const isSelected = selectedTarget === target.id;
+                  return (
+                    <div
+                      key={target.id}
+                      className={`group relative flex items-start gap-2.5 rounded-lg border p-3 transition-colors ${
+                        isSelected
+                          ? 'border-pg-accent/40 bg-pg-accent/10'
+                          : 'border-pg-border bg-pg-bg hover:border-pg-border-strong hover:bg-pg-hover'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => selectTarget(target.id)}
+                        aria-pressed={isSelected}
+                        className="flex min-w-0 flex-1 items-start gap-2.5 text-left outline-none after:absolute after:inset-0 after:rounded-lg focus-visible:after:ring-2 focus-visible:after:ring-pg-accent cursor-pointer"
+                      >
+                        <Icon
+                          className={`mt-0.5 h-4 w-4 shrink-0 ${
+                            isSelected ? 'text-pg-accent' : 'text-pg-muted group-hover:text-pg-text'
+                          }`}
+                        />
+                        <span className="min-w-0">
+                          <span className="block text-sm font-medium leading-tight text-pg-text">
+                            {target.name}
+                          </span>
+                          <span className="mt-0.5 block truncate text-[11px] text-pg-subtle">
+                            {target.subtitle}
+                          </span>
+                        </span>
+                      </button>
+                      <Link
+                        to={`/docs/${target.docsSlug}`}
+                        title={`${target.name} setup guide`}
+                        aria-label={`${target.name} setup guide`}
+                        className="relative z-10 -mr-1 -mt-1 rounded p-1 text-pg-subtle hover:bg-pg-hover hover:text-pg-text"
+                      >
+                        <BookOpen className="h-3.5 w-3.5" />
+                      </Link>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
         </div>
+      </section>
 
-        {/* Live Endpoint + Service Name Inputs */}
-        <div className="flex flex-wrap items-end gap-2.5">
-          <div>
-            <label
-              htmlFor="qc-service-name"
-              className="block font-mono text-[10px] font-medium uppercase tracking-wider text-pg-subtle"
-            >
-              {selectedTarget === 'kubernetes' ? 'Cluster Name' : 'Service Name'}
+      {/* Step 2 */}
+      <section className="rounded-xl border border-pg-border bg-pg-surface p-5">
+        <StepHeading n={2} title={`Copy the command for ${activeTarget.name}`}>
+          <Link
+            to={`/docs/${activeTarget.docsSlug}`}
+            className="inline-flex items-center gap-1 text-xs font-medium text-pg-accent hover:text-pg-accent-hover"
+          >
+            <BookOpen className="h-3.5 w-3.5" />
+            <span>Full setup guide</span>
+          </Link>
+        </StepHeading>
+
+        <div className="mb-4 flex flex-wrap gap-3">
+          {activeTarget.usesServiceName && (
+            <label className="block">
+              <span className="block text-xs font-medium text-pg-muted">
+                {activeTarget.serviceNameOptional ? 'Server name (optional)' : 'Service name'}
+              </span>
+              <input
+                id="qc-service-name"
+                type="text"
+                value={serviceName}
+                onChange={(e) => {
+                  setServiceName(e.target.value);
+                  setServiceNameEdited(true);
+                }}
+                placeholder={activeTarget.serviceNameOptional ? 'defaults to hostname' : 'my-service'}
+                className="mt-1 w-48 rounded-md border border-pg-border bg-pg-bg px-2.5 py-1.5 font-mono text-sm text-pg-text placeholder:text-pg-subtle outline-none focus:border-pg-accent/60"
+              />
             </label>
-            <input
-              id="qc-service-name"
-              type="text"
-              value={serviceName}
-              onChange={(e) => setServiceName(e.target.value)}
-              placeholder="my-service"
-              className="mt-1 w-40 rounded-lg border border-pg-border-strong bg-pg-bg px-2.5 py-1.5 font-mono text-xs text-pg-text placeholder-pg-subtle outline-none focus:border-emerald-500/60"
-            />
-          </div>
-          <div>
-            <label
-              htmlFor="qc-endpoint"
-              className="block font-mono text-[10px] font-medium uppercase tracking-wider text-pg-subtle"
-            >
-              Live OTLP Endpoint
-            </label>
+          )}
+          <label className="block min-w-0 flex-1 sm:max-w-sm">
+            <span className="block text-xs font-medium text-pg-muted">PulseGrid endpoint</span>
             <input
               id="qc-endpoint"
               type="text"
               value={endpoint}
               onChange={(e) => setEndpoint(e.target.value)}
-              className="mt-1 w-56 rounded-lg border border-pg-border-strong bg-pg-bg px-2.5 py-1.5 font-mono text-xs text-cyan-400 placeholder-pg-subtle outline-none focus:border-cyan-500/60"
+              className="mt-1 w-full rounded-md border border-pg-border bg-pg-bg px-2.5 py-1.5 font-mono text-sm text-pg-text placeholder:text-pg-subtle outline-none focus:border-pg-accent/60"
             />
-          </div>
-        </div>
-      </div>
-
-      {/* Step 1: Pick Your Target */}
-      <div className="mt-5">
-        <div className="mb-2.5 flex items-center gap-2">
-          <span className="flex h-5 w-5 items-center justify-center rounded-full bg-emerald-500/15 font-mono text-[11px] font-bold text-emerald-400">
-            1
-          </span>
-          <span className="text-xs font-semibold uppercase tracking-wider text-pg-text">
-            Pick Your Target
-          </span>
+          </label>
         </div>
 
-        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 lg:grid-cols-7">
-          {TARGETS.map((target) => {
-            const Icon = target.icon;
-            const isSelected = selectedTarget === target.id;
-            return (
-              <button
-                key={target.id}
-                type="button"
-                onClick={() => setSelectedTarget(target.id)}
-                className={`group flex flex-col items-start rounded-xl border p-3 text-left transition ${
-                  isSelected
-                    ? 'border-emerald-500/50 bg-emerald-500/10 shadow-xs'
-                    : 'border-pg-border bg-pg-bg hover:border-pg-border-strong hover:bg-pg-hover'
-                }`}
-              >
-                <div className="flex w-full items-center justify-between">
-                  <Icon
-                    className={`h-4 w-4 ${
-                      isSelected ? 'text-emerald-400' : 'text-pg-muted group-hover:text-pg-text'
-                    }`}
-                  />
-                  <span
-                    className={`rounded px-1.5 py-0.5 font-mono text-[9px] uppercase tracking-wider ${
-                      isSelected
-                        ? 'bg-emerald-500/20 text-emerald-300'
-                        : 'bg-pg-elevated text-pg-subtle'
-                    }`}
-                  >
-                    {target.badge}
-                  </span>
-                </div>
-                <span className="mt-2 text-xs font-semibold leading-tight text-pg-text">
-                  {target.name}
-                </span>
-                <span className="mt-1 line-clamp-2 text-[10px] leading-snug text-pg-muted">
-                  {target.subtitle}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* Step 2: Copy 1 Command */}
-      <div className="mt-5">
-        <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <span className="flex h-5 w-5 items-center justify-center rounded-full bg-cyan-500/15 font-mono text-[11px] font-bold text-cyan-400">
-              2
-            </span>
-            <span className="text-xs font-semibold uppercase tracking-wider text-pg-text">
-              Copy &amp; Run 1 Command
-            </span>
-            <span className="font-mono text-[11px] text-pg-muted">({activeTarget.name})</span>
-          </div>
-
-          {selectedTarget === 'kubernetes' && (
-            <div className="inline-flex items-center gap-1 rounded-lg border border-pg-border bg-pg-bg p-0.5">
-              {K8S_PROVIDERS.map((prov) => (
-                <button
-                  key={prov.id}
-                  type="button"
-                  onClick={() => setK8sProvider(prov.id)}
-                  className={`rounded-md px-2.5 py-1 font-mono text-[11px] font-medium transition ${
-                    k8sProvider === prov.id
-                      ? 'bg-emerald-500/20 text-emerald-300'
-                      : 'text-pg-muted hover:text-pg-text'
-                  }`}
-                >
-                  {prov.label}
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-
-        <div className="overflow-hidden rounded-xl border border-pg-border-strong bg-pg-bg">
-          <div className="flex items-center justify-between border-b border-pg-border bg-pg-elevated px-3.5 py-2">
-            <div className="flex items-center gap-2 text-xs text-pg-muted">
-              <Terminal className="h-3.5 w-3.5 text-emerald-400" />
-              <span className="font-mono font-medium text-pg-text">{activeTarget.name}</span>
-              <span className="rounded bg-pg-surface px-1.5 py-0.5 font-mono text-[10px] uppercase text-pg-subtle">
-                {activeTarget.language}
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={handleCopy}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-pg-border-strong bg-pg-surface px-3 py-1 text-xs font-medium text-pg-text transition hover:border-emerald-500/50 hover:text-emerald-400"
-            >
-              {copied ? (
-                <>
-                  <Check className="h-3.5 w-3.5 text-emerald-400" />
-                  <span className="text-emerald-400">Copied!</span>
-                </>
-              ) : (
-                <>
-                  <Copy className="h-3.5 w-3.5" />
-                  <span>Copy Command</span>
-                </>
+        <div className="space-y-3">
+          {snippet.steps.map((step, idx) => (
+            <div key={`${selectedTarget}-${idx}`}>
+              {snippet.steps.length > 1 && (
+                <p className="mb-1.5 text-xs text-pg-muted">
+                  <span className="font-mono text-pg-subtle">{idx + 1}.</span> {step.title}
+                </p>
               )}
-            </button>
-          </div>
-          <div className="overflow-x-auto p-3.5">
-            <pre className="font-mono text-xs leading-relaxed text-pg-text whitespace-pre">
-              <code>{code}</code>
-            </pre>
-          </div>
-        </div>
-        <p className="mt-2 text-xs text-pg-muted">{helper}</p>
-      </div>
-
-      {/* Step 3: Verify Live Connection */}
-      <div className="mt-5 flex flex-col gap-3 rounded-xl border border-pg-border bg-pg-bg p-4 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex items-start gap-2.5">
-          <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-emerald-500/15 font-mono text-[11px] font-bold text-emerald-400">
-            3
-          </span>
-          <div>
-            <div className="text-xs font-semibold uppercase tracking-wider text-pg-text">
-              Verify Live Connection
+              <CodeBlock
+                code={step.code}
+                language={step.language}
+                title={snippet.steps.length > 1 ? undefined : step.title}
+              />
             </div>
-            <p className="mt-0.5 text-xs text-pg-muted">
-              Check connected services, active Kubernetes pods, and latest ingested log/trace activity.
-            </p>
-          </div>
+          ))}
         </div>
+        <p className="mt-3 text-xs leading-relaxed text-pg-muted">{snippet.note}</p>
+        <p className="mt-1 text-xs leading-relaxed text-pg-subtle">
+          {AUTH_HINTS[activeTarget.authHint]} You can create a key under{' '}
+          <Link to="/console/users" className="text-pg-accent hover:text-pg-accent-hover">
+            Access &amp; SSO
+          </Link>
+          .
+        </p>
+      </section>
 
-        <button
-          type="button"
-          onClick={handleVerify}
-          disabled={verify.status === 'checking'}
-          className="inline-flex shrink-0 items-center justify-center gap-2 rounded-lg bg-emerald-500 px-4 py-2 text-xs font-semibold text-zinc-950 transition hover:bg-emerald-400 disabled:opacity-60"
-        >
-          {verify.status === 'checking' ? (
-            <>
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              <span>Checking Telemetry...</span>
-            </>
-          ) : (
-            <>
-              <RefreshCw className="h-3.5 w-3.5" />
-              <span>Verify Telemetry</span>
-            </>
-          )}
-        </button>
-      </div>
-
-      {/* Live Verification Result Checklist */}
-      {verify.status === 'connected' && (
-        <div
-          data-testid="quick-connect-verified"
-          className="mt-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3.5"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2 text-xs font-semibold text-emerald-400">
+      {/* Step 3 */}
+      <section className="rounded-xl border border-pg-border bg-pg-surface p-5">
+        <StepHeading n={3} title="Check connection" />
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <p className="text-sm text-pg-muted">
+            {activeTarget.verify === 'infra'
+              ? `Once the agent is running, check that ${activeTarget.name} data is arriving.`
+              : `Once your app is running and has served a request, check that "${sanitizeServiceName(serviceName)}" shows up.`}
+          </p>
+          <button
+            type="button"
+            onClick={handleVerify}
+            disabled={verify.status === 'checking'}
+            className={`${pageButtonPrimary} shrink-0 justify-center cursor-pointer`}
+          >
+            {verify.status === 'checking' ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
               <CheckCircle2 className="h-4 w-4" />
-              <span>PulseGrid Telemetry Pipeline Connected</span>
-            </div>
-            <span className="font-mono text-[10px] text-pg-muted">
-              Verified at {formatTimestamp(verify.checkedAt)}
-            </span>
-          </div>
-          <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-3">
-            <div className="flex items-center gap-2 rounded-lg border border-pg-border bg-pg-surface px-3 py-2 text-xs">
-              <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
-              <div>
-                <div className="font-semibold text-pg-text">
-                  {verify.servicesCount ?? 0} Connected Services
-                </div>
-                <div className="font-mono text-[10px] text-pg-muted">
-                  {verify.serviceMatched
-                    ? `"${sanitizeServiceName(serviceName)}" detected live`
-                    : 'OTLP receiver active'}
-                </div>
-              </div>
-            </div>
-            <div className="flex items-center gap-2 rounded-lg border border-pg-border bg-pg-surface px-3 py-2 text-xs">
-              <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
-              <div>
-                <div className="font-semibold text-pg-text">
-                  {verify.healthyPods ?? 0} / {verify.totalPods ?? 0} Active K8s Pods
-                </div>
-                <div className="font-mono text-[10px] text-pg-muted">
-                  Cluster telemetry reporting
-                </div>
-              </div>
-            </div>
-            <div className="flex items-center gap-2 rounded-lg border border-pg-border bg-pg-surface px-3 py-2 text-xs">
-              <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
-              <div>
-                <div className="font-semibold text-pg-text">
-                  Latest Signal: {formatTimestamp(verify.latestTimestamp)}
-                </div>
-                <div className="font-mono text-[10px] text-pg-muted">
-                  {verify.latestLogService
-                    ? `Log from ${verify.latestLogService} (${verify.totalLogs ?? 0} total)`
-                    : 'Metrics & trace stream live'}
-                </div>
-              </div>
-            </div>
-          </div>
+            )}
+            <span>{verify.status === 'checking' ? 'Checking…' : 'Check connection'}</span>
+          </button>
         </div>
-      )}
 
-      {verify.status === 'error' && (
-        <div className="mt-3 rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-2.5 text-xs text-rose-400">
-          Verification failed: {verify.error}
-        </div>
-      )}
-    </section>
+        {(verify.status === 'connected' || verify.status === 'waiting') && (
+          <div
+            data-testid={verify.status === 'connected' ? 'quick-connect-verified' : 'quick-connect-waiting'}
+            role="status"
+            className={`mt-4 rounded-lg border px-4 py-3 text-sm ${
+              verify.status === 'connected'
+                ? 'border-emerald-500/30 bg-emerald-500/10'
+                : 'border-amber-500/30 bg-amber-500/10'
+            }`}
+          >
+            <div className="flex items-start gap-2">
+              {verify.status === 'connected' ? (
+                <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
+              ) : (
+                <Clock className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+              )}
+              <div className="min-w-0 flex-1">
+                <p className="font-medium text-pg-text">
+                  {verify.status === 'connected' ? 'Connected' : 'Waiting for data'}
+                  <span className="ml-2 font-mono text-[11px] font-normal text-pg-subtle">
+                    {formatClock(verify.checkedAt)}
+                  </span>
+                </p>
+                <p className="mt-0.5 text-pg-muted">{verify.message}</p>
+                {verify.seen && verify.seen.length > 0 && (
+                  <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs">
+                    <span className="text-pg-subtle">
+                      {verify.status === 'connected' ? 'Reporting:' : 'Services seen so far:'}
+                    </span>
+                    {verify.seen.map((name) => (
+                      <span
+                        key={name}
+                        className="rounded border border-pg-border bg-pg-surface px-1.5 py-0.5 font-mono text-[11px] text-pg-text"
+                      >
+                        {name}
+                      </span>
+                    ))}
+                  </div>
+                )}
+                {verify.status === 'connected' && (
+                  <div className="mt-2 flex flex-wrap gap-3 text-xs font-medium">
+                    {activeTarget.verify === 'infra' ? (
+                      <Link to="/console/infra" className="text-pg-accent hover:text-pg-accent-hover">
+                        Open Infrastructure →
+                      </Link>
+                    ) : (
+                      <>
+                        <Link
+                          to={`/console/traces?service=${encodeURIComponent(sanitizeServiceName(serviceName))}`}
+                          className="text-pg-accent hover:text-pg-accent-hover"
+                        >
+                          View traces →
+                        </Link>
+                        <Link
+                          to={`/console/logs?service=${encodeURIComponent(sanitizeServiceName(serviceName))}`}
+                          className="text-pg-accent hover:text-pg-accent-hover"
+                        >
+                          View logs →
+                        </Link>
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {verify.status === 'error' && (
+          <div
+            role="alert"
+            className="mt-4 flex items-start gap-2 rounded-lg border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-400"
+          >
+            <XCircle className="mt-0.5 h-4 w-4 shrink-0" />
+            <span>Couldn't check the connection: {verify.error}</span>
+          </div>
+        )}
+      </section>
+    </div>
   );
 };

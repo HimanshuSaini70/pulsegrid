@@ -63,7 +63,7 @@ export const CopilotDrawer: React.FC<CopilotDrawerProps> = ({ open, onOpen, onCl
       onClick={onClose}
       role="dialog"
       aria-modal="true"
-      aria-label="AI SRE Copilot Drawer"
+      aria-label="AI Copilot"
     >
       <aside
         data-testid="ai-copilot-drawer"
@@ -72,13 +72,13 @@ export const CopilotDrawer: React.FC<CopilotDrawerProps> = ({ open, onOpen, onCl
       >
         <div className="flex items-center justify-between border-b border-pg-border px-4 py-3">
           <div className="flex items-center gap-2">
-            <div className="flex h-7 w-7 items-center justify-center rounded-lg border border-emerald-500/35 bg-emerald-500/10 text-emerald-400">
+            <div className="flex h-7 w-7 items-center justify-center rounded-lg border border-pg-accent/30 bg-pg-accent/10 text-pg-accent">
               <Sparkles className="h-3.5 w-3.5" />
             </div>
             <div>
-              <h2 className="text-sm font-bold text-pg-text">AI SRE Copilot</h2>
-              <div className="font-mono text-[10px] text-pg-subtle">
-                Page: {(activeContext ?? pageContext).page}
+              <h2 className="text-sm font-semibold text-pg-text">AI Copilot</h2>
+              <div className="text-[11px] text-pg-subtle">
+                Asking from: {(activeContext ?? pageContext).page}
               </div>
             </div>
           </div>
@@ -90,12 +90,12 @@ export const CopilotDrawer: React.FC<CopilotDrawerProps> = ({ open, onOpen, onCl
               className="inline-flex items-center gap-1 rounded-lg border border-pg-border-strong bg-pg-bg px-2.5 py-1.5 text-[11px] font-medium text-pg-muted hover:text-pg-text"
             >
               <Maximize2 className="h-3 w-3" />
-              <span>Full Page</span>
+              <span>Open full page</span>
             </Link>
             <button
               type="button"
               onClick={onClose}
-              aria-label="Close AI Copilot Drawer"
+              aria-label="Close AI Copilot"
               className="rounded-lg border border-pg-border-strong bg-pg-bg p-1.5 text-pg-muted hover:text-pg-text cursor-pointer"
             >
               <X className="h-4 w-4" />

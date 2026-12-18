@@ -42,7 +42,7 @@ const FencedCodeBlock: React.FC<{ lang?: string; code: string }> = ({ lang, code
           {copied ? (
             <>
               <Check className="h-3 w-3 text-emerald-400" />
-              <span className="text-emerald-300">Copied</span>
+              <span className="text-pg-text">Copied</span>
             </>
           ) : (
             <>
@@ -81,7 +81,7 @@ function renderInlineNodes(text: string, keyPrefix: string): React.ReactNode[] {
       nodes.push(
         <code
           key={key}
-          className="rounded border border-pg-border bg-pg-bg px-1.5 py-0.5 font-mono text-[11px] text-cyan-300"
+          className="rounded border border-pg-border bg-pg-elevated px-1.5 py-0.5 font-mono text-[11px] text-pg-text"
         >
           {token.slice(1, -1)}
         </code>
@@ -101,7 +101,7 @@ function renderInlineNodes(text: string, keyPrefix: string): React.ReactNode[] {
           <Link
             key={key}
             to={href}
-            className="inline-flex items-center rounded border border-cyan-500/30 bg-cyan-500/10 px-1.5 py-0.5 font-mono text-[11px] font-medium text-cyan-300 underline-offset-2 hover:bg-cyan-500/20 hover:underline"
+            className="font-medium text-pg-accent underline-offset-2 hover:underline"
           >
             {label}
           </Link>
@@ -127,7 +127,7 @@ function renderInlineNodes(text: string, keyPrefix: string): React.ReactNode[] {
         <React.Fragment key={key}>
           <Link
             to={cleanPath}
-            className="inline-flex items-center rounded border border-cyan-500/30 bg-cyan-500/10 px-1.5 py-0.5 font-mono text-[11px] font-medium text-cyan-300 hover:bg-cyan-500/20 hover:underline"
+            className="font-mono text-[11px] font-medium text-pg-accent underline-offset-2 hover:underline"
           >
             {cleanPath}
           </Link>
@@ -263,7 +263,7 @@ export const SafeMarkdown: React.FC<SafeMarkdownProps> = ({ content, className =
               ? 'text-sm font-bold text-pg-text pt-1'
               : block.level === 2
                 ? 'text-xs font-bold text-pg-text pt-1'
-                : 'text-xs font-semibold text-emerald-300 pt-0.5';
+                : 'text-xs font-semibold text-pg-text pt-0.5';
           return (
             <div key={`h-${idx}`} className={sizeCls}>
               {renderInlineNodes(block.text, `h-${idx}`)}
@@ -274,7 +274,7 @@ export const SafeMarkdown: React.FC<SafeMarkdownProps> = ({ content, className =
           return (
             <blockquote
               key={`q-${idx}`}
-              className="border-l-2 border-cyan-500/50 bg-pg-bg/60 pl-3 py-1 text-pg-muted"
+              className="border-l-2 border-pg-accent/40 bg-pg-bg/60 pl-3 py-1 text-pg-muted"
             >
               {block.lines.map((l, li) => (
                 <div key={li}>{renderInlineNodes(l, `q-${idx}-${li}`)}</div>

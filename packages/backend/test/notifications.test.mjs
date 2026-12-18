@@ -321,7 +321,7 @@ describe('Secrets, Env Interpolation, SSRF, Routing, Silences, Retries & Persist
       name: 'Signed Hook',
       channelType: 'webhook',
       config: {
-        url: 'https://example.com/hooks/alerts/supersecret9876',
+        url: 'https://127.0.0.1:4199/hooks/alerts/supersecret9876',
         secret: 'my-raw-hmac-secret-4321',
         headers: {
           Authorization: 'Bearer raw-bearer-token-5555',
@@ -344,7 +344,7 @@ describe('Secrets, Env Interpolation, SSRF, Routing, Silences, Retries & Persist
     const maskedTg = maskedList.find((c) => c.id === tgEnv.id);
 
     assert.equal(maskedWh.config.secret, '****4321');
-    assert.equal(maskedWh.config.url, 'https://example.com/hooks/alerts/****9876');
+    assert.equal(maskedWh.config.url, 'https://127.0.0.1:4199/hooks/alerts/****9876');
     assert.equal(maskedWh.config.headers.Authorization, 'Bearer ****5555');
     assert.equal(maskedWh.config.headers['X-Static'], 'visible');
     assert.equal(maskedTg.config.botToken, '${env:TELEGRAM_BOT_TOKEN}');
@@ -362,7 +362,7 @@ describe('Secrets, Env Interpolation, SSRF, Routing, Silences, Retries & Persist
     const storedAfter = notif.notificationStore.channels.find((c) => c.id === wh.id);
     assert.equal(storedAfter.name, 'Signed Hook Renamed');
     assert.equal(storedAfter.config.secret, 'my-raw-hmac-secret-4321');
-    assert.equal(storedAfter.config.url, 'https://example.com/hooks/alerts/supersecret9876');
+    assert.equal(storedAfter.config.url, 'https://127.0.0.1:4199/hooks/alerts/supersecret9876');
     assert.equal(storedAfter.config.headers.Authorization, 'Bearer raw-bearer-token-5555');
   });
 
